@@ -110,11 +110,16 @@ async function setUserOnline(username, dpVal) {
   const clean = (username || '').trim();
   if (!clean) return;
   if (useMongo) {
-    const update = { online: true, lastSeen: new Date() };
-    if (typeof dpVal === 'string' && dpVal.length > 0) update.dp = dpVal;
+    const setFields = { online: true, lastSeen: new Date() };
+    const setOnInsertFields = { username: clean };
+    if (typeof dpVal === 'string' && dpVal.length > 0) {
+      setFields.dp = dpVal;
+    } else {
+      setOnInsertFields.dp = '';
+    }
     await User.findOneAndUpdate(
       { username: clean },
-      { $set: update, $setOnInsert: { username: clean, dp: dpVal || '' } },
+      { $set: setFields, $setOnInsert: setOnInsertFields },
       { upsert: true, new: true }
     );
   } else {
@@ -282,7 +287,8 @@ io.on('connection', (socket) => {
         }
       }
 
-      // Delete old username completely so it never shows online or offline
+      // Delete ONLY old user profile from users list so old name never shows online/offline,
+      // while keeping ALL chat messages safe and accessible under both oldClean & newClean.
       if (oldClean.toLowerCase() !== newClean.toLowerCase() || oldClean !== newClean) {
         await deleteUserCompletely(oldClean);
         if (useMongo) {
@@ -335,11 +341,17 @@ io.on('connection', (socket) => {
 
       let messages = [];
       if (useMongo) {
+        const legacyRoomA = a.toLowerCase() === 'bazigarrr' ? makeRoomId('BaziGarr', b) : roomId;
+        const legacyRoomB = b.toLowerCase() === 'bazigarrr' ? makeRoomId(a, 'BaziGarr') : roomId;
         messages = await Message.find({
           $or: [
             { roomId },
-            { sender: a, receiver: b },
-            { sender: b, receiver: a }
+            { roomId: legacyRoomA },
+            { roomId: legacyRoomB },
+            { sender: { $regex: `^${escapeRegex(a)}$`, $options: 'i' }, receiver: { $regex: `^${escapeRegex(b)}$`, $options: 'i' } },
+            { sender: { $regex: `^${escapeRegex(b)}$`, $options: 'i' }, receiver: { $regex: `^${escapeRegex(a)}$`, $options: 'i' } },
+            { sender: 'BaziGarr', receiver: { $regex: `^${escapeRegex(b)}$`, $options: 'i' } },
+            { sender: { $regex: `^${escapeRegex(b)}$`, $options: 'i' }, receiver: 'BaziGarr' }
           ]
         })
           .sort({ createdAt: 1 })
