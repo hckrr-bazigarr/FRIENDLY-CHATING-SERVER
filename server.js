@@ -78,23 +78,38 @@ const userSockets = new Map(); // username -> Set<socketId>
 const socketToUser = new Map(); // socketId -> username
 
 async function getAllUsers() {
-  if (useMongo) {
-    const docs = await User.find({}).sort({ online: -1, lastSeen: -1 }).lean();
-    return docs.map(u => ({
-      username: u.username,
-      dp: u.dp || '',
-      online: Boolean(u.online),
-      lastSeen: u.lastSeen || u.updatedAt || new Date()
-    }));
+  const rawList = useMongo
+    ? (await User.find({}).sort({ online: -1, lastSeen: -1 }).lean()).map(u => ({
+        username: u.username,
+        dp: u.dp || '',
+        online: Boolean(u.online),
+        lastSeen: u.lastSeen || u.updatedAt || new Date()
+      }))
+    : Array.from(memUsers.values())
+        .map(u => ({
+          username: u.username,
+          dp: u.dp || '',
+          online: Boolean(u.online),
+          lastSeen: u.lastSeen || new Date()
+        }))
+        .sort((a, b) => Number(b.online) - Number(a.online));
+
+  const deduped = new Map();
+  for (const u of rawList) {
+    const key = (u.username || '').trim().toLowerCase();
+    if (!key) continue;
+    const existing = deduped.get(key);
+    if (!existing) {
+      deduped.set(key, u);
+    } else {
+      const uTime = new Date(u.lastSeen || 0).getTime();
+      const exTime = new Date(existing.lastSeen || 0).getTime();
+      if ((u.online && !existing.online) || uTime > exTime) {
+        deduped.set(key, u);
+      }
+    }
   }
-  return Array.from(memUsers.values())
-    .map(u => ({
-      username: u.username,
-      dp: u.dp || '',
-      online: Boolean(u.online),
-      lastSeen: u.lastSeen || new Date()
-    }))
-    .sort((a, b) => Number(b.online) - Number(a.online));
+  return Array.from(deduped.values());
 }
 
 async function broadcastUsersList() {
@@ -110,6 +125,10 @@ async function setUserOnline(username, dpVal) {
   const clean = (username || '').trim();
   if (!clean) return;
   if (useMongo) {
+    // Remove any exact-case mismatch variants with same lowercase spelling so duplicate casing never appears
+    await User.deleteMany({
+      username: { $regex: `^${escapeRegex(clean)}$`, $options: 'i', $ne: clean }
+    });
     const setFields = { online: true, lastSeen: new Date() };
     const setOnInsertFields = { username: clean };
     if (typeof dpVal === 'string' && dpVal.length > 0) {
@@ -288,16 +307,43 @@ io.on('connection', (socket) => {
       }
 
       // Delete ONLY old user profile from users list so old name never shows online/offline,
-      // while keeping ALL chat messages safe and accessible under both oldClean & newClean.
+      // while keeping ALL chat messages 100% intact and updating sender/receiver/roomId to newClean.
       if (oldClean.toLowerCase() !== newClean.toLowerCase() || oldClean !== newClean) {
         await deleteUserCompletely(oldClean);
+        const oldRegex = new RegExp(`^${escapeRegex(oldClean)}$`, 'i');
+
         if (useMongo) {
-          await Message.updateMany({ sender: oldClean }, { $set: { sender: newClean } });
-          await Message.updateMany({ receiver: oldClean }, { $set: { receiver: newClean } });
+          const affectedDocs = await Message.find({
+            $or: [{ sender: oldRegex }, { receiver: oldRegex }]
+          });
+          for (const doc of affectedDocs) {
+            const isSenderOld = oldRegex.test(doc.sender);
+            const isReceiverOld = oldRegex.test(doc.receiver);
+            const nextSender = isSenderOld ? newClean : doc.sender;
+            const nextReceiver = isReceiverOld ? newClean : doc.receiver;
+            doc.sender = nextSender;
+            doc.receiver = nextReceiver;
+            doc.roomId = makeRoomId(nextSender, nextReceiver);
+            if (doc.replyTo && doc.replyTo.sender && oldRegex.test(doc.replyTo.sender)) {
+              doc.replyTo.sender = newClean;
+            }
+            await doc.save();
+          }
         }
+
         for (const m of memMessages) {
-          if (m.sender === oldClean) m.sender = newClean;
-          if (m.receiver === oldClean) m.receiver = newClean;
+          const isSenderOld = oldRegex.test(m.sender || '');
+          const isReceiverOld = oldRegex.test(m.receiver || '');
+          if (isSenderOld || isReceiverOld) {
+            const nextSender = isSenderOld ? newClean : m.sender;
+            const nextReceiver = isReceiverOld ? newClean : m.receiver;
+            m.sender = nextSender;
+            m.receiver = nextReceiver;
+            m.roomId = makeRoomId(nextSender, nextReceiver);
+            if (m.replyTo && m.replyTo.sender && oldRegex.test(m.replyTo.sender)) {
+              m.replyTo.sender = newClean;
+            }
+          }
         }
       }
 
