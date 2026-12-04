@@ -76,6 +76,7 @@ let memIdCounter = 1;
 // Active socket tracking
 const userSockets = new Map(); // username -> Set<socketId>
 const socketToUser = new Map(); // socketId -> username
+const recentRenames = new Map(); // oldLower -> newUsername
 
 async function getAllUsers() {
   const rawList = useMongo
@@ -266,6 +267,15 @@ io.on('connection', (socket) => {
         return;
       }
 
+      // If this exact socket just renamed away from `cleanName` to a new name, keep the new name
+      const currentMapped = socketToUser.get(socket.id);
+      if (currentMapped && currentMapped.toLowerCase() !== cleanName.toLowerCase() && recentRenames.get(cleanName.toLowerCase()) === currentMapped) {
+        await setUserOnline(currentMapped, dp || '');
+        await broadcastUsersList();
+        if (typeof ack === 'function') ack({ ok: true, username: currentMapped });
+        return;
+      }
+
       const taken = await isNameTaken(cleanName, socketToUser.get(socket.id) || '');
       if (checkOnly) {
         if (typeof ack === 'function') ack({ ok: !taken, taken });
@@ -359,6 +369,11 @@ io.on('connection', (socket) => {
         }
       }
       addUserSocket(newClean, socket.id);
+
+      if (oldClean.toLowerCase() !== newClean.toLowerCase()) {
+        recentRenames.set(oldClean.toLowerCase(), newClean);
+        await deleteUserCompletely(oldClean);
+      }
 
       await setUserOnline(newClean, dp || '');
       const updatedUser = {
