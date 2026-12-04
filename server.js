@@ -791,9 +791,15 @@ async function startServer() {
 
   if (useMongo) {
     try {
-      const hasCurrent = await User.findOne({ username: /^bazigarr$/i }).lean();
-      if (hasCurrent) {
-        await User.deleteMany({ username: /^bazigarrr$/i });
+      await User.deleteMany({ username: /^bazigarrr$/i });
+      const hasImBaziGarr = await User.findOne({ username: /^i'm bazigarr$/i }).lean();
+      if (hasImBaziGarr) {
+        await User.deleteMany({ username: /^bazigarr$/i });
+        await UserAlias.findOneAndUpdate(
+          { oldNameLower: 'bazigarr' },
+          { $set: { oldNameLower: 'bazigarr', currentUsername: hasImBaziGarr.username } },
+          { upsert: true, new: true }
+        );
       }
     } catch (_) {}
   }
@@ -804,3 +810,4 @@ async function startServer() {
 }
 
 startServer();
+ 
