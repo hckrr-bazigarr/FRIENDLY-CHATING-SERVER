@@ -383,8 +383,9 @@ io.on('connection', (socket) => {
         lastSeen: new Date()
       };
 
-      await broadcastUsersList();
-      if (typeof ack === 'function') ack({ ok: true, user: updatedUser });
+      const freshList = await getAllUsers();
+      io.emit('users_list', freshList);
+      if (typeof ack === 'function') ack({ ok: true, user: updatedUser, users: freshList });
     } catch (err) {
       console.error('update_profile error:', err.message);
       if (typeof ack === 'function') ack({ ok: false, error: err.message });
