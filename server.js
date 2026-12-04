@@ -65,8 +65,17 @@ const messageSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+const aliasSchema = new mongoose.Schema(
+  {
+    oldNameLower: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    currentUsername: { type: String, required: true, trim: true }
+  },
+  { timestamps: true }
+);
+
 const User = mongoose.model('User', userSchema);
 const Message = mongoose.model('Message', messageSchema);
+const UserAlias = mongoose.model('UserAlias', aliasSchema);
 
 // Fallback in-memory store if MONGO_URI is not configured
 const memUsers = new Map(); // username -> { username, dp, online, lastSeen }
@@ -77,6 +86,68 @@ let memIdCounter = 1;
 const userSockets = new Map(); // username -> Set<socketId>
 const socketToUser = new Map(); // socketId -> username
 const recentRenames = new Map(); // oldLower -> newUsername
+const memAliases = new Map(); // oldLower -> currentUsername
+
+async function recordRenameAlias(oldUsername, newUsername) {
+  const oldClean = (oldUsername || '').trim();
+  const newClean = (newUsername || '').trim();
+  if (!oldClean || !newClean) return;
+  const oldLower = oldClean.toLowerCase();
+  const newLower = newClean.toLowerCase();
+  if (oldLower === newLower) return;
+
+  // Point oldLower -> newClean
+  memAliases.set(oldLower, newClean);
+  // Also if any older alias pointed to oldLower, update it to point to newClean
+  for (const [k, v] of Array.from(memAliases.entries())) {
+    if (String(v).toLowerCase() === oldLower || k === newLower) {
+      if (k === newLower) {
+        memAliases.delete(k);
+      } else {
+        memAliases.set(k, newClean);
+      }
+    }
+  }
+
+  if (useMongo) {
+    await UserAlias.deleteMany({ oldNameLower: newLower });
+    await UserAlias.findOneAndUpdate(
+      { oldNameLower: oldLower },
+      { $set: { oldNameLower: oldLower, currentUsername: newClean } },
+      { upsert: true, new: true }
+    );
+    await UserAlias.updateMany(
+      { currentUsername: { $regex: `^${escapeRegex(oldClean)}$`, $options: 'i' } },
+      { $set: { currentUsername: newClean } }
+    );
+  }
+}
+
+async function getRetiredAliasSet() {
+  const retired = new Set();
+  const activeCurrents = new Set();
+
+  for (const [k, v] of memAliases.entries()) {
+    retired.add(k);
+    if (v) activeCurrents.add(String(v).trim().toLowerCase());
+  }
+
+  if (useMongo) {
+    try {
+      const docs = await UserAlias.find({}).lean();
+      for (const d of docs) {
+        if (d.oldNameLower) retired.add(String(d.oldNameLower).trim().toLowerCase());
+        if (d.currentUsername) activeCurrents.add(String(d.currentUsername).trim().toLowerCase());
+      }
+    } catch (_) {}
+  }
+
+  // Never retire a name that is currently active as the latest username
+  for (const cur of activeCurrents) {
+    retired.delete(cur);
+  }
+  return retired;
+}
 
 async function getAllUsers() {
   const rawList = useMongo
@@ -110,7 +181,11 @@ async function getAllUsers() {
       }
     }
   }
-  return Array.from(deduped.values());
+  const retiredSet = await getRetiredAliasSet();
+  return Array.from(deduped.values()).filter(u => {
+    const key = (u.username || '').trim().toLowerCase();
+    return !retiredSet.has(key);
+  });
 }
 
 async function broadcastUsersList() {
@@ -125,7 +200,9 @@ async function broadcastUsersList() {
 async function setUserOnline(username, dpVal) {
   const clean = (username || '').trim();
   if (!clean) return;
+  memAliases.delete(clean.toLowerCase());
   if (useMongo) {
+    await UserAlias.deleteMany({ oldNameLower: clean.toLowerCase() });
     // Remove any exact-case mismatch variants with same lowercase spelling so duplicate casing never appears
     await User.deleteMany({
       username: { $regex: `^${escapeRegex(clean)}$`, $options: 'i', $ne: clean }
@@ -372,6 +449,7 @@ io.on('connection', (socket) => {
 
       if (oldClean.toLowerCase() !== newClean.toLowerCase()) {
         recentRenames.set(oldClean.toLowerCase(), newClean);
+        await recordRenameAlias(oldClean, newClean);
         await deleteUserCompletely(oldClean);
       }
 
@@ -515,172 +593,7 @@ io.on('connection', (socket) => {
 
       io.to(roomId).emit('new_message', savedMsg);
 
-      if (isReceiverOnline) {
-        for (const sid of getSocketsForUser(s)) {
-          io.to(sid).emit('message_delivered', { roomId, messageId: savedMsg._id || savedMsg.id });
-        }
-      }
-    } catch (err) {
-      console.error('send_message error:', err.message);
-    }
-  });
-
-  socket.on('mark_read', async ({ roomId, reader, sender } = {}) => {
-    try {
-      const rd = (reader || '').trim();
-      const snd = (sender || '').trim();
-      const rid = roomId || (rd && snd ? makeRoomId(rd, snd) : '');
-      if (!rid || !rd) return;
-
-      if (useMongo) {
-        await Message.updateMany(
-          { roomId: rid, receiver: rd, readBy: { $ne: rd } },
-          { $addToSet: { deliveredTo: rd, readBy: rd } }
-        );
-      } else {
-        for (const m of memMessages) {
-          if (m.roomId === rid && m.receiver === rd) {
-            if (!m.deliveredTo.includes(rd)) m.deliveredTo.push(rd);
-            if (!m.readBy.includes(rd)) m.readBy.push(rd);
-          }
-        }
-      }
-
-      if (snd) {
-        for (const sid of getSocketsForUser(snd)) {
-          io.to(sid).emit('message_read', { roomId: rid, readBy: rd });
-        }
-      } else {
-        io.to(rid).emit('message_read', { roomId: rid, readBy: rd });
-      }
-    } catch (err) {
-      console.error('mark_read error:', err.message);
-    }
-  });
-
-  socket.on('typing', ({ from, to, isTyping } = {}) => {
-    if (!from || !to) return;
-    for (const sid of getSocketsForUser(to)) {
-      io.to(sid).emit('typing', { from, isTyping: Boolean(isTyping) });
-    }
-  });
-
-  socket.on('edit_message', async ({ messageId, editor, newText } = {}) => {
-    try {
-      const cleanText = (newText || '').trim();
-      if (!messageId || !cleanText) return;
-
-      if (useMongo) {
-        const doc = await Message.findById(messageId);
-        if (!doc || doc.deletedForEveryone) return;
-        if (editor && doc.sender !== editor) return;
-        doc.text = cleanText;
-        doc.edited = true;
-        await doc.save();
-        io.to(doc.roomId).emit('message_updated', doc.toObject());
-      } else {
-        const msg = memMessages.find(m => String(m.id) === String(messageId));
-        if (!msg || msg.deletedForEveryone) return;
-        if (editor && msg.sender !== editor) return;
-        msg.text = cleanText;
-        msg.edited = true;
-        io.to(msg.roomId).emit('message_updated', msg);
-      }
-    } catch (err) {
-      console.error('edit_message error:', err.message);
-    }
-  });
-
-  socket.on('delete_message', async ({ messageId, requester } = {}) => {
-    try {
-      if (!messageId) return;
-
-      if (useMongo) {
-        const doc = await Message.findById(messageId);
-        if (!doc) return;
-        if (requester && doc.sender !== requester) return;
-        doc.text = '🚫 This message was deleted';
-        doc.image = '';
-        doc.deletedForEveryone = true;
-        await doc.save();
-        io.to(doc.roomId).emit('message_updated', doc.toObject());
-      } else {
-        const msg = memMessages.find(m => String(m.id) === String(messageId));
-        if (!msg) return;
-        if (requester && msg.sender !== requester) return;
-        msg.text = '🚫 This message was deleted';
-        msg.image = '';
-        msg.deletedForEveryone = true;
-        io.to(msg.roomId).emit('message_updated', msg);
-      }
-    } catch (err) {
-      console.error('delete_message error:', err.message);
-    }
-  });
-
-  socket.on('toggle_reaction', async ({ messageId, user, emoji } = {}) => {
-    try {
-      if (!messageId || !user || !emoji) return;
-
-      if (useMongo) {
-        const doc = await Message.findById(messageId);
-        if (!doc || doc.deletedForEveryone) return;
-        const idx = doc.reactions.findIndex(r => r.by === user);
-        if (idx >= 0) {
-          if (doc.reactions[idx].emoji === emoji) {
-            doc.reactions.splice(idx, 1);
-          } else {
-            doc.reactions[idx].emoji = emoji;
-          }
-        } else {
-          doc.reactions.push({ by: user, emoji });
-        }
-        await doc.save();
-        io.to(doc.roomId).emit('message_updated', doc.toObject());
-      } else {
-        const msg = memMessages.find(m => String(m.id) === String(messageId));
-        if (!msg || msg.deletedForEveryone) return;
-        const idx = msg.reactions.findIndex(r => r.by === user);
-        if (idx >= 0) {
-          if (msg.reactions[idx].emoji === emoji) {
-            msg.reactions.splice(idx, 1);
-          } else {
-            msg.reactions[idx].emoji = emoji;
-          }
-        } else {
-          msg.reactions.push({ by: user, emoji });
-        }
-        io.to(msg.roomId).emit('message_updated', msg);
-      }
-    } catch (err) {
-      console.error('toggle_reaction error:', err.message);
-    }
-  });
-
-  // WebRTC 1-on-1 Voice Call Signaling
-  socket.on('webrtc_call_user', ({ to, from, offer } = {}) => {
-    if (!to || !offer) return;
-    for (const sid of getSocketsForUser(to)) {
-      io.to(sid).emit('webrtc_incoming_call', { from, offer });
-    }
-  });
-
-  socket.on('webrtc_answer_call', ({ to, from, answer } = {}) => {
-    if (!to || !answer) return;
-    for (const sid of getSocketsForUser(to)) {
-      io.to(sid).emit('webrtc_call_answered', { from, answer });
-    }
-  });
-
-  socket.on('webrtc_ice_candidate', ({ to, from, candidate } = {}) => {
-    if (!to || !candidate) return;
-    for (const sid of getSocketsForUser(to)) {
-      io.to(sid).emit('webrtc_ice_candidate', { from, candidate });
-    }
-  });
-
-  socket.on('webrtc_hangup', ({ to, from } = {}) => {
-    if (!to) return;
+          if (!to) return;
     for (const sid of getSocketsForUser(to)) {
       io.to(sid).emit('webrtc_call_ended', { from });
     }
@@ -721,7 +634,7 @@ async function startServer() {
     try {
       await mongoose.connect(MONGO_URI);
       useMongo = true;
-      console.log('MongoDB CONNECTED SUCCESSFULLY🚀🚀');
+      console.log('MongoDB Conmected Successfully 🚀🚀');
     } catch (err) {
       console.error('MongoDB connection failed, using memory fallback:', err.message);
       useMongo = false;
