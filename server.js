@@ -78,15 +78,15 @@ const Message = mongoose.model('Message', messageSchema);
 const UserAlias = mongoose.model('UserAlias', aliasSchema);
 
 // Fallback in-memory store if MONGO_URI is not configured
-const memUsers = new Map(); // username -> { username, dp, online, lastSeen }
-const memMessages = []; // array of message objects
+const memUsers = new Map();
+const memMessages = [];
 let memIdCounter = 1;
 
-// Active socket tracking
-const userSockets = new Map(); // username -> Set<socketId>
-const socketToUser = new Map(); // socketId -> username
-const recentRenames = new Map(); // oldLower -> newUsername
-const memAliases = new Map(); // oldLower -> currentUsername
+// Active socket & rename tracking
+const userSockets = new Map();
+const socketToUser = new Map();
+const recentRenames = new Map();
+const memAliases = new Map();
 
 async function recordRenameAlias(oldUsername, newUsername) {
   const oldClean = (oldUsername || '').trim();
@@ -96,9 +96,7 @@ async function recordRenameAlias(oldUsername, newUsername) {
   const newLower = newClean.toLowerCase();
   if (oldLower === newLower) return;
 
-  // Point oldLower -> newClean
   memAliases.set(oldLower, newClean);
-  // Also if any older alias pointed to oldLower, update it to point to newClean
   for (const [k, v] of Array.from(memAliases.entries())) {
     if (String(v).toLowerCase() === oldLower || k === newLower) {
       if (k === newLower) {
@@ -142,7 +140,6 @@ async function getRetiredAliasSet() {
     } catch (_) {}
   }
 
-  // Never retire a name that is currently active as the latest username
   for (const cur of activeCurrents) {
     retired.delete(cur);
   }
@@ -181,6 +178,7 @@ async function getAllUsers() {
       }
     }
   }
+
   const retiredSet = await getRetiredAliasSet();
   return Array.from(deduped.values()).filter(u => {
     const key = (u.username || '').trim().toLowerCase();
@@ -203,7 +201,6 @@ async function setUserOnline(username, dpVal) {
   memAliases.delete(clean.toLowerCase());
   if (useMongo) {
     await UserAlias.deleteMany({ oldNameLower: clean.toLowerCase() });
-    // Remove any exact-case mismatch variants with same lowercase spelling so duplicate casing never appears
     await User.deleteMany({
       username: { $regex: `^${escapeRegex(clean)}$`, $options: 'i', $ne: clean }
     });
@@ -295,7 +292,27 @@ function getSocketsForUser(username) {
   return set ? Array.from(set) : [];
 }
 
-// REST endpoint for users sync
+async function deleteUserCompletely(targetUsername) {
+  const clean = (targetUsername || '').trim();
+  if (!clean) return;
+  if (useMongo) {
+    await User.deleteMany({
+      username: { $regex: `^${escapeRegex(clean)}$`, $options: 'i' }
+    });
+  }
+  for (const key of Array.from(memUsers.keys())) {
+    if (key.toLowerCase() === clean.toLowerCase()) {
+      memUsers.delete(key);
+    }
+  }
+  for (const [k, s] of Array.from(userSockets.entries())) {
+    if (k.toLowerCase() === clean.toLowerCase()) {
+      for (const sid of s) socketToUser.delete(sid);
+      userSockets.delete(k);
+    }
+  }
+}
+
 app.get('/api/users', async (req, res) => {
   try {
     const users = await getAllUsers();
@@ -305,25 +322,12 @@ app.get('/api/users', async (req, res) => {
   }
 });
 
-
-// Optional endpoint to purge an old/stale username completely
 app.post('/api/users/purge', async (req, res) => {
   try {
-    const target = (req.body && req.body.username || '').trim();
+    const target = ((req.body && req.body.username) || '').trim();
     if (!target) return res.status(400).json({ ok: false, error: 'username required' });
 
-    if (useMongo) {
-      await User.deleteMany({ username: { $regex: `^${escapeRegex(target)}$`, $options: 'i' } });
-    }
-    for (const key of Array.from(memUsers.keys())) {
-      if (key.toLowerCase() === target.toLowerCase()) memUsers.delete(key);
-    }
-    for (const [k, s] of Array.from(userSockets.entries())) {
-      if (k.toLowerCase() === target.toLowerCase()) {
-        for (const sid of s) socketToUser.delete(sid);
-        userSockets.delete(k);
-      }
-    }
+    await deleteUserCompletely(target);
     await broadcastUsersList();
     res.json({ ok: true, purged: target });
   } catch (err) {
@@ -344,9 +348,12 @@ io.on('connection', (socket) => {
         return;
       }
 
-      // If this exact socket just renamed away from `cleanName` to a new name, keep the new name
       const currentMapped = socketToUser.get(socket.id);
-      if (currentMapped && currentMapped.toLowerCase() !== cleanName.toLowerCase() && recentRenames.get(cleanName.toLowerCase()) === currentMapped) {
+      if (
+        currentMapped &&
+        currentMapped.toLowerCase() !== cleanName.toLowerCase() &&
+        recentRenames.get(cleanName.toLowerCase()) === currentMapped
+      ) {
         await setUserOnline(currentMapped, dp || '');
         await broadcastUsersList();
         if (typeof ack === 'function') ack({ ok: true, username: currentMapped });
@@ -393,8 +400,6 @@ io.on('connection', (socket) => {
         }
       }
 
-      // Delete ONLY old user profile from users list so old name never shows online/offline,
-      // while keeping ALL chat messages 100% intact and updating sender/receiver/roomId to newClean.
       if (oldClean.toLowerCase() !== newClean.toLowerCase() || oldClean !== newClean) {
         await deleteUserCompletely(oldClean);
         const oldRegex = new RegExp(`^${escapeRegex(oldClean)}$`, 'i');
@@ -434,7 +439,6 @@ io.on('connection', (socket) => {
         }
       }
 
-      // Move active sockets from oldClean to newClean and clean stale keys
       for (const [mapKey, sockSet] of Array.from(userSockets.entries())) {
         if (oldClean !== newClean && mapKey.toLowerCase() === oldClean.toLowerCase()) {
           userSockets.delete(mapKey);
@@ -519,7 +523,6 @@ io.on('connection', (socket) => {
         }
       }
 
-      // Notify sender that messages were read
       for (const sid of getSocketsForUser(b)) {
         io.to(sid).emit('message_read', { roomId, readBy: a });
       }
@@ -593,7 +596,171 @@ io.on('connection', (socket) => {
 
       io.to(roomId).emit('new_message', savedMsg);
 
-          if (!to) return;
+      if (isReceiverOnline) {
+        for (const sid of getSocketsForUser(s)) {
+          io.to(sid).emit('message_delivered', { roomId, messageId: savedMsg._id || savedMsg.id });
+        }
+      }
+    } catch (err) {
+      console.error('send_message error:', err.message);
+    }
+  });
+
+  socket.on('mark_read', async ({ roomId, reader, sender } = {}) => {
+    try {
+      const rd = (reader || '').trim();
+      const snd = (sender || '').trim();
+      const rid = roomId || (rd && snd ? makeRoomId(rd, snd) : '');
+      if (!rid || !rd) return;
+
+      if (useMongo) {
+        await Message.updateMany(
+          { roomId: rid, receiver: rd, readBy: { $ne: rd } },
+          { $addToSet: { deliveredTo: rd, readBy: rd } }
+        );
+      } else {
+        for (const m of memMessages) {
+          if (m.roomId === rid && m.receiver === rd) {
+            if (!m.deliveredTo.includes(rd)) m.deliveredTo.push(rd);
+            if (!m.readBy.includes(rd)) m.readBy.push(rd);
+          }
+        }
+      }
+
+      if (snd) {
+        for (const sid of getSocketsForUser(snd)) {
+          io.to(sid).emit('message_read', { roomId: rid, readBy: rd });
+        }
+      } else {
+        io.to(rid).emit('message_read', { roomId: rid, readBy: rd });
+      }
+    } catch (err) {
+      console.error('mark_read error:', err.message);
+    }
+  });
+
+  socket.on('typing', ({ from, to, isTyping } = {}) => {
+    if (!from || !to) return;
+    for (const sid of getSocketsForUser(to)) {
+      io.to(sid).emit('typing', { from, isTyping: Boolean(isTyping) });
+    }
+  });
+
+  socket.on('edit_message', async ({ messageId, editor, newText } = {}) => {
+    try {
+      const cleanText = (newText || '').trim();
+      if (!messageId || !cleanText) return;
+
+      if (useMongo) {
+        const doc = await Message.findById(messageId);
+        if (!doc || doc.deletedForEveryone) return;
+        if (editor && doc.sender !== editor) return;
+        doc.text = cleanText;
+        doc.edited = true;
+        await doc.save();
+        io.to(doc.roomId).emit('message_updated', doc.toObject());
+      } else {
+        const msg = memMessages.find(m => String(m.id) === String(messageId));
+        if (!msg || msg.deletedForEveryone) return;
+        if (editor && msg.sender !== editor) return;
+        msg.text = cleanText;
+        msg.edited = true;
+        io.to(msg.roomId).emit('message_updated', msg);
+      }
+    } catch (err) {
+      console.error('edit_message error:', err.message);
+    }
+  });
+
+  socket.on('delete_message', async ({ messageId, requester } = {}) => {
+    try {
+      if (!messageId) return;
+
+      if (useMongo) {
+        const doc = await Message.findById(messageId);
+        if (!doc) return;
+        if (requester && doc.sender !== requester) return;
+        doc.text = '🚫 This message was deleted';
+        doc.image = '';
+        doc.deletedForEveryone = true;
+        await doc.save();
+        io.to(doc.roomId).emit('message_updated', doc.toObject());
+      } else {
+        const msg = memMessages.find(m => String(m.id) === String(messageId));
+        if (!msg) return;
+        if (requester && msg.sender !== requester) return;
+        msg.text = '🚫 This message was deleted';
+        msg.image = '';
+        msg.deletedForEveryone = true;
+        io.to(msg.roomId).emit('message_updated', msg);
+      }
+    } catch (err) {
+      console.error('delete_message error:', err.message);
+    }
+  });
+
+  socket.on('toggle_reaction', async ({ messageId, user, emoji } = {}) => {
+    try {
+      if (!messageId || !user || !emoji) return;
+
+      if (useMongo) {
+        const doc = await Message.findById(messageId);
+        if (!doc || doc.deletedForEveryone) return;
+        const idx = doc.reactions.findIndex(r => r.by === user);
+        if (idx >= 0) {
+          if (doc.reactions[idx].emoji === emoji) {
+            doc.reactions.splice(idx, 1);
+          } else {
+            doc.reactions[idx].emoji = emoji;
+          }
+        } else {
+          doc.reactions.push({ by: user, emoji });
+        }
+        await doc.save();
+        io.to(doc.roomId).emit('message_updated', doc.toObject());
+      } else {
+        const msg = memMessages.find(m => String(m.id) === String(messageId));
+        if (!msg || msg.deletedForEveryone) return;
+        const idx = msg.reactions.findIndex(r => r.by === user);
+        if (idx >= 0) {
+          if (msg.reactions[idx].emoji === emoji) {
+            msg.reactions.splice(idx, 1);
+          } else {
+            msg.reactions[idx].emoji = emoji;
+          }
+        } else {
+          msg.reactions.push({ by: user, emoji });
+        }
+        io.to(msg.roomId).emit('message_updated', msg);
+      }
+    } catch (err) {
+      console.error('toggle_reaction error:', err.message);
+    }
+  });
+
+  socket.on('webrtc_call_user', ({ to, from, offer } = {}) => {
+    if (!to || !offer) return;
+    for (const sid of getSocketsForUser(to)) {
+      io.to(sid).emit('webrtc_incoming_call', { from, offer });
+    }
+  });
+
+  socket.on('webrtc_answer_call', ({ to, from, answer } = {}) => {
+    if (!to || !answer) return;
+    for (const sid of getSocketsForUser(to)) {
+      io.to(sid).emit('webrtc_call_answered', { from, answer });
+    }
+  });
+
+  socket.on('webrtc_ice_candidate', ({ to, from, candidate } = {}) => {
+    if (!to || !candidate) return;
+    for (const sid of getSocketsForUser(to)) {
+      io.to(sid).emit('webrtc_ice_candidate', { from, candidate });
+    }
+  });
+
+  socket.on('webrtc_hangup', ({ to, from } = {}) => {
+    if (!to) return;
     for (const sid of getSocketsForUser(to)) {
       io.to(sid).emit('webrtc_call_ended', { from });
     }
@@ -608,33 +775,12 @@ io.on('connection', (socket) => {
   });
 });
 
-async function deleteUserCompletely(targetUsername) {
-  const clean = (targetUsername || '').trim();
-  if (!clean) return;
-  if (useMongo) {
-    await User.deleteMany({
-      username: { $regex: `^${escapeRegex(clean)}$`, $options: 'i' }
-    });
-  }
-  for (const key of Array.from(memUsers.keys())) {
-    if (key.toLowerCase() === clean.toLowerCase()) {
-      memUsers.delete(key);
-    }
-  }
-  for (const [k, s] of Array.from(userSockets.entries())) {
-    if (k.toLowerCase() === clean.toLowerCase()) {
-      for (const sid of s) socketToUser.delete(sid);
-      userSockets.delete(k);
-    }
-  }
-}
-
 async function startServer() {
   if (MONGO_URI) {
     try {
       await mongoose.connect(MONGO_URI);
       useMongo = true;
-      console.log('MongoDB Conmected Successfully 🚀🚀');
+      console.log('Connected to MongoDB');
     } catch (err) {
       console.error('MongoDB connection failed, using memory fallback:', err.message);
       useMongo = false;
@@ -643,7 +789,6 @@ async function startServer() {
     console.log('MONGO_URI not set, running with in-memory store');
   }
 
-  // Clean leftover 'BaziGarrr' record automatically on server start if 'BaziGarr' exists
   if (useMongo) {
     try {
       const hasCurrent = await User.findOne({ username: /^bazigarr$/i }).lean();
