@@ -1,0 +1,14 @@
+{
+  "name": "friendly-chating-web-server",
+  "version": "1.0.0",
+  "description": "Real-time private chat web server - Developer - BaziGarr",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.1",
+    "mongoose": "^8.8.3",
+    "socket.io": "^4.8.1"
+  }
+}
