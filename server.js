@@ -203,6 +203,32 @@ app.get('/api/users', async (req, res) => {
   }
 });
 
+
+// Optional endpoint to purge an old/stale username completely
+app.post('/api/users/purge', async (req, res) => {
+  try {
+    const target = (req.body && req.body.username || '').trim();
+    if (!target) return res.status(400).json({ ok: false, error: 'username required' });
+
+    if (useMongo) {
+      await User.deleteMany({ username: { $regex: `^${escapeRegex(target)}$`, $options: 'i' } });
+    }
+    for (const key of Array.from(memUsers.keys())) {
+      if (key.toLowerCase() === target.toLowerCase()) memUsers.delete(key);
+    }
+    for (const [k, s] of Array.from(userSockets.entries())) {
+      if (k.toLowerCase() === target.toLowerCase()) {
+        for (const sid of s) socketToUser.delete(sid);
+        userSockets.delete(k);
+      }
+    }
+    await broadcastUsersList();
+    res.json({ ok: true, purged: target });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'index.html'));
 });
@@ -257,38 +283,30 @@ io.on('connection', (socket) => {
       }
 
       // Delete old username completely so it never shows online or offline
-      if (oldClean !== newClean) {
+      if (oldClean.toLowerCase() !== newClean.toLowerCase() || oldClean !== newClean) {
+        await deleteUserCompletely(oldClean);
         if (useMongo) {
-          await User.deleteMany({
-            username: { $regex: `^${escapeRegex(oldClean)}$`, $options: 'i' }
-          });
           await Message.updateMany({ sender: oldClean }, { $set: { sender: newClean } });
           await Message.updateMany({ receiver: oldClean }, { $set: { receiver: newClean } });
-        } else {
-          for (const key of Array.from(memUsers.keys())) {
-            if (key.toLowerCase() === oldClean.toLowerCase()) {
-              memUsers.delete(key);
-            }
-          }
-          for (const m of memMessages) {
-            if (m.sender === oldClean) m.sender = newClean;
-            if (m.receiver === oldClean) m.receiver = newClean;
-          }
+        }
+        for (const m of memMessages) {
+          if (m.sender === oldClean) m.sender = newClean;
+          if (m.receiver === oldClean) m.receiver = newClean;
         }
       }
 
-      // Move active sockets from oldClean to newClean
-      const oldSet = userSockets.get(oldClean);
-      if (oldSet && oldClean !== newClean) {
-        userSockets.delete(oldClean);
-        if (!userSockets.has(newClean)) userSockets.set(newClean, new Set());
-        for (const sid of oldSet) {
-          userSockets.get(newClean).add(sid);
-          socketToUser.set(sid, newClean);
+      // Move active sockets from oldClean to newClean and clean stale keys
+      for (const [mapKey, sockSet] of Array.from(userSockets.entries())) {
+        if (oldClean !== newClean && mapKey.toLowerCase() === oldClean.toLowerCase()) {
+          userSockets.delete(mapKey);
+          if (!userSockets.has(newClean)) userSockets.set(newClean, new Set());
+          for (const sid of sockSet) {
+            userSockets.get(newClean).add(sid);
+            socketToUser.set(sid, newClean);
+          }
         }
-      } else {
-        addUserSocket(newClean, socket.id);
       }
+      addUserSocket(newClean, socket.id);
 
       await setUserOnline(newClean, dp || '');
       const updatedUser = {
@@ -603,6 +621,27 @@ io.on('connection', (socket) => {
   });
 });
 
+async function deleteUserCompletely(targetUsername) {
+  const clean = (targetUsername || '').trim();
+  if (!clean) return;
+  if (useMongo) {
+    await User.deleteMany({
+      username: { $regex: `^${escapeRegex(clean)}$`, $options: 'i' }
+    });
+  }
+  for (const key of Array.from(memUsers.keys())) {
+    if (key.toLowerCase() === clean.toLowerCase()) {
+      memUsers.delete(key);
+    }
+  }
+  for (const [k, s] of Array.from(userSockets.entries())) {
+    if (k.toLowerCase() === clean.toLowerCase()) {
+      for (const sid of s) socketToUser.delete(sid);
+      userSockets.delete(k);
+    }
+  }
+}
+
 async function startServer() {
   if (MONGO_URI) {
     try {
@@ -615,6 +654,16 @@ async function startServer() {
     }
   } else {
     console.log('MONGO_URI not set, running with in-memory store');
+  }
+
+  // Clean any leftover 'BaziGarr' record automatically on server start if 'BaziGarrr' exists
+  if (useMongo) {
+    try {
+      const hasNewer = await User.findOne({ username: /^bazigarrr$/i }).lean();
+      if (hasNewer) {
+        await User.deleteMany({ username: /^bazigarr$/i });
+      }
+    } catch (_) {}
   }
 
   server.listen(PORT, () => {
