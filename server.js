@@ -721,7 +721,7 @@ async function startServer() {
     try {
       await mongoose.connect(MONGO_URI);
       useMongo = true;
-      console.log('Connected to MongoDB');
+      console.log('MongoDB CONNECTED SUCCESSFULLY🚀🚀');
     } catch (err) {
       console.error('MongoDB connection failed, using memory fallback:', err.message);
       useMongo = false;
@@ -730,12 +730,12 @@ async function startServer() {
     console.log('MONGO_URI not set, running with in-memory store');
   }
 
-  // Clean any leftover 'BaziGarr' record automatically on server start if 'BaziGarrr' exists
+  // Clean leftover 'BaziGarrr' record automatically on server start if 'BaziGarr' exists
   if (useMongo) {
     try {
-      const hasNewer = await User.findOne({ username: /^bazigarrr$/i }).lean();
-      if (hasNewer) {
-        await User.deleteMany({ username: /^bazigarr$/i });
+      const hasCurrent = await User.findOne({ username: /^bazigarr$/i }).lean();
+      if (hasCurrent) {
+        await User.deleteMany({ username: /^bazigarrr$/i });
       }
     } catch (_) {}
   }
