@@ -33,6 +33,8 @@ const userSchema = new mongoose.Schema(
   {
     username: { type: String, required: true, unique: true, trim: true },
     dp: { type: String, default: '' },
+    bio: { type: String, default: '' },
+    socialLink: { type: String, default: '' },
     online: { type: Boolean, default: false },
     lastSeen: { type: Date, default: Date.now }
   },
@@ -208,6 +210,8 @@ async function getAllUsers() {
     ? (await User.find({}).sort({ online: -1, lastSeen: -1 }).lean()).map(u => ({
         username: u.username,
         dp: u.dp || '',
+        bio: u.bio || '',
+        socialLink: u.socialLink || '',
         online: Boolean(u.online),
         lastSeen: u.lastSeen || u.updatedAt || new Date()
       }))
@@ -215,6 +219,8 @@ async function getAllUsers() {
         .map(u => ({
           username: u.username,
           dp: u.dp || '',
+          bio: u.bio || '',
+          socialLink: u.socialLink || '',
           online: Boolean(u.online),
           lastSeen: u.lastSeen || new Date()
         }))
@@ -294,7 +300,7 @@ async function broadcastUsersList() {
   }
 }
 
-async function setUserOnline(username, dpVal) {
+async function setUserOnline(username, dpVal, bioVal, socialLinkVal) {
   const clean = (username || '').trim();
   if (!clean) return;
   memAliases.delete(clean.toLowerCase());
@@ -310,16 +316,28 @@ async function setUserOnline(username, dpVal) {
     } else {
       setOnInsertFields.dp = '';
     }
+    if (typeof bioVal === 'string') {
+      setFields.bio = bioVal.trim();
+    } else {
+      setOnInsertFields.bio = '';
+    }
+    if (typeof socialLinkVal === 'string') {
+      setFields.socialLink = socialLinkVal.trim();
+    } else {
+      setOnInsertFields.socialLink = '';
+    }
     await User.findOneAndUpdate(
       { username: clean },
       { $set: setFields, $setOnInsert: setOnInsertFields },
       { upsert: true, new: true }
     );
   } else {
-    const prev = memUsers.get(clean) || { username: clean, dp: '' };
+    const prev = memUsers.get(clean) || { username: clean, dp: '', bio: '', socialLink: '' };
     memUsers.set(clean, {
       username: clean,
       dp: typeof dpVal === 'string' && dpVal.length > 0 ? dpVal : (prev.dp || ''),
+      bio: typeof bioVal === 'string' ? bioVal.trim() : (prev.bio || ''),
+      socialLink: typeof socialLinkVal === 'string' ? socialLinkVal.trim() : (prev.socialLink || ''),
       online: true,
       lastSeen: new Date()
     });
@@ -483,7 +501,7 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('update_profile', async ({ oldUsername, newUsername, dp } = {}, ack) => {
+  socket.on('update_profile', async ({ oldUsername, newUsername, dp, bio, socialLink } = {}, ack) => {
     try {
       const oldClean = (oldUsername || '').trim();
       const newClean = (newUsername || '').trim();
@@ -557,10 +575,14 @@ io.on('connection', (socket) => {
         await deleteUserCompletely(oldClean);
       }
 
-      await setUserOnline(newClean, dp || '');
+      const cleanBio = typeof bio === 'string' ? bio.trim() : '';
+      const cleanSocial = typeof socialLink === 'string' ? socialLink.trim() : '';
+      await setUserOnline(newClean, dp || '', cleanBio, cleanSocial);
       const updatedUser = {
         username: newClean,
         dp: dp || '',
+        bio: cleanBio,
+        socialLink: cleanSocial,
         online: true,
         lastSeen: new Date()
       };
