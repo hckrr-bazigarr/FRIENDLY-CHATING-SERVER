@@ -146,6 +146,63 @@ async function getRetiredAliasSet() {
   return retired;
 }
 
+
+const userActiveRoom = new Map(); // userLower -> roomId
+
+function setUserActiveRoom(username, roomId) {
+  const key = (username || '').trim().toLowerCase();
+  if (!key) return;
+  if (roomId) {
+    userActiveRoom.set(key, String(roomId));
+  } else {
+    userActiveRoom.delete(key);
+  }
+}
+
+function getUserActiveRoom(username) {
+  const key = (username || '').trim().toLowerCase();
+  if (!key) return '';
+  return userActiveRoom.get(key) || '';
+}
+
+async function getUnreadCountsMap(forUsername) {
+  const me = (forUsername || '').trim();
+  const counts = {}; // senderLower -> count
+  if (!me) return counts;
+  const meRegex = new RegExp(`^${escapeRegex(me)}$`, 'i');
+
+  if (useMongo) {
+    try {
+      const unreadDocs = await Message.find({
+        receiver: meRegex,
+        deletedForEveryone: { $ne: true },
+        readBy: { $nin: [me] }
+      })
+        .select('sender')
+        .lean();
+
+      for (const d of unreadDocs) {
+        const sKey = (d.sender || '').trim().toLowerCase();
+        if (!sKey) continue;
+        counts[sKey] = (counts[sKey] || 0) + 1;
+      }
+    } catch (_) {}
+  } else {
+    for (const m of memMessages) {
+      if (m.deletedForEveryone) continue;
+      if ((m.receiver || '').toLowerCase() === me.toLowerCase()) {
+        const rb = Array.isArray(m.readBy) ? m.readBy : [];
+        if (!rb.some(x => String(x).toLowerCase() === me.toLowerCase())) {
+          const sKey = (m.sender || '').trim().toLowerCase();
+          if (sKey) counts[sKey] = (counts[sKey] || 0) + 1;
+        }
+      }
+    }
+  }
+
+  return counts;
+}
+
 async function getAllUsers() {
   const rawList = useMongo
     ? (await User.find({}).sort({ online: -1, lastSeen: -1 }).lean()).map(u => ({
@@ -184,6 +241,48 @@ async function getAllUsers() {
     const key = (u.username || '').trim().toLowerCase();
     return !retiredSet.has(key);
   });
+}
+
+async function getUsersListForViewer(viewerUsername) {
+  const baseList = await getAllUsers();
+  const vClean = (viewerUsername || '').trim();
+  if (!vClean) return baseList;
+  const unreadMap = await getUnreadCountsMap(vClean);
+  return baseList.map(u => {
+    const uKey = (u.username || '').trim().toLowerCase();
+    return {
+      ...u,
+      unreadCount: unreadMap[uKey] || 0
+    };
+  });
+}
+
+async function emitPersonalizedUsersLists() {
+  try {
+    const baseList = await getAllUsers();
+    const emittedSocketIds = new Set();
+
+    for (const [uname, sockSet] of userSockets.entries()) {
+      const unreadMap = await getUnreadCountsMap(uname);
+      const personalList = baseList.map(u => ({
+        ...u,
+        unreadCount: unreadMap[(u.username || '').trim().toLowerCase()] || 0
+      }));
+      for (const sid of sockSet) {
+        emittedSocketIds.add(sid);
+        io.to(sid).emit('users_list', personalList);
+      }
+    }
+
+    // Any connected sockets not yet mapped get base list
+    for (const [sid, sockObj] of io.sockets.sockets.entries()) {
+      if (!emittedSocketIds.has(sid)) {
+        sockObj.emit('users_list', baseList);
+      }
+    }
+  } catch (err) {
+    console.error('emitPersonalizedUsersLists error:', err.message);
+  }
 }
 
 async function broadcastUsersList() {
@@ -315,7 +414,8 @@ async function deleteUserCompletely(targetUsername) {
 
 app.get('/api/users', async (req, res) => {
   try {
-    const users = await getAllUsers();
+    const viewer = ((req.query && req.query.user) || '').trim();
+    const users = viewer ? await getUsersListForViewer(viewer) : await getAllUsers();
     res.json({ ok: true, users });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
@@ -328,7 +428,7 @@ app.post('/api/users/purge', async (req, res) => {
     if (!target) return res.status(400).json({ ok: false, error: 'username required' });
 
     await deleteUserCompletely(target);
-    await broadcastUsersList();
+    await emitPersonalizedUsersLists();
     res.json({ ok: true, purged: target });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
@@ -355,7 +455,7 @@ io.on('connection', (socket) => {
         recentRenames.get(cleanName.toLowerCase()) === currentMapped
       ) {
         await setUserOnline(currentMapped, dp || '');
-        await broadcastUsersList();
+        await emitPersonalizedUsersLists();
         if (typeof ack === 'function') ack({ ok: true, username: currentMapped });
         return;
       }
@@ -374,7 +474,7 @@ io.on('connection', (socket) => {
 
       addUserSocket(cleanName, socket.id);
       await setUserOnline(cleanName, dp || '');
-      await broadcastUsersList();
+      await emitPersonalizedUsersLists();
 
       if (typeof ack === 'function') ack({ ok: true, username: cleanName });
     } catch (err) {
@@ -523,6 +623,12 @@ io.on('connection', (socket) => {
         }
       }
 
+      setUserActiveRoom(a, roomId);
+      const updatedViewerUsers = await getUsersListForViewer(a);
+      for (const sid of getSocketsForUser(a)) {
+        io.to(sid).emit('users_list', updatedViewerUsers);
+      }
+
       for (const sid of getSocketsForUser(b)) {
         io.to(sid).emit('message_read', { roomId, readBy: a });
       }
@@ -535,6 +641,19 @@ io.on('connection', (socket) => {
     } catch (err) {
       console.error('join_room error:', err.message);
     }
+  });
+
+  socket.on('leave_room', async ({ username } = {}) => {
+    try {
+      const u = (username || socketToUser.get(socket.id) || '').trim();
+      if (u) {
+        setUserActiveRoom(u, '');
+        const updatedViewerUsers = await getUsersListForViewer(u);
+        for (const sid of getSocketsForUser(u)) {
+          io.to(sid).emit('users_list', updatedViewerUsers);
+        }
+      }
+    } catch (_) {}
   });
 
   socket.on('send_message', async ({ sender, receiver, text, image, replyTo } = {}) => {
@@ -596,9 +715,30 @@ io.on('connection', (socket) => {
 
       io.to(roomId).emit('new_message', savedMsg);
 
-      if (isReceiverOnline) {
+      const receiverActiveRoom = getUserActiveRoom(r);
+      const isReceiverInThisRoom = isReceiverOnline && receiverActiveRoom === roomId;
+
+      if (isReceiverInThisRoom) {
+        if (useMongo && (savedMsg._id || savedMsg.id)) {
+          try {
+            await Message.findByIdAndUpdate(savedMsg._id || savedMsg.id, {
+              $addToSet: { deliveredTo: r, readBy: r }
+            });
+          } catch (_) {}
+        } else {
+          if (!savedMsg.deliveredTo.includes(r)) savedMsg.deliveredTo.push(r);
+          if (!savedMsg.readBy.includes(r)) savedMsg.readBy.push(r);
+        }
+        for (const sid of getSocketsForUser(s)) {
+          io.to(sid).emit('message_read', { roomId, readBy: r });
+        }
+      } else if (isReceiverOnline) {
         for (const sid of getSocketsForUser(s)) {
           io.to(sid).emit('message_delivered', { roomId, messageId: savedMsg._id || savedMsg.id });
+        }
+        const receiverUsers = await getUsersListForViewer(r);
+        for (const sid of getSocketsForUser(r)) {
+          io.to(sid).emit('users_list', receiverUsers);
         }
       }
     } catch (err) {
@@ -625,6 +765,11 @@ io.on('connection', (socket) => {
             if (!m.readBy.includes(rd)) m.readBy.push(rd);
           }
         }
+      }
+
+      const readerUsers = await getUsersListForViewer(rd);
+      for (const sid of getSocketsForUser(rd)) {
+        io.to(sid).emit('users_list', readerUsers);
       }
 
       if (snd) {
@@ -769,8 +914,9 @@ io.on('connection', (socket) => {
   socket.on('disconnect', async () => {
     const offlineUsername = removeUserSocket(socket.id);
     if (offlineUsername) {
+      setUserActiveRoom(offlineUsername, '');
       await setUserOffline(offlineUsername);
-      await broadcastUsersList();
+      await emitPersonalizedUsersLists();
     }
   });
 });
@@ -810,4 +956,3 @@ async function startServer() {
 }
 
 startServer();
- 
