@@ -60,6 +60,16 @@ const userSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+const deletedUserSchema = new mongoose.Schema(
+  {
+    usernameLower: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    username: { type: String, required: true, trim: true },
+    removedBy: { type: String, default: 'BaziGarr 🚀' },
+    deletedAt: { type: Date, default: Date.now }
+  },
+  { timestamps: true }
+);
+
 const messageSchema = new mongoose.Schema(
   {
     roomId: { type: String, required: true, index: true },
@@ -95,11 +105,13 @@ const aliasSchema = new mongoose.Schema(
 );
 
 const User = mongoose.model('User', userSchema);
+const DeletedUserNotice = mongoose.model('DeletedUserNotice', deletedUserSchema);
 const Message = mongoose.model('Message', messageSchema);
 const UserAlias = mongoose.model('UserAlias', aliasSchema);
 
 // Fallback in-memory store if MONGO_URI is not configured
 const memUsers = new Map();
+const memDeletedUsers = new Map(); // usernameLower -> { username, removedBy, deletedAt }
 const memMessages = [];
 let memIdCounter = 1;
 
@@ -110,7 +122,6 @@ const recentRenames = new Map();
 const memAliases = new Map();
 const userActiveRoom = new Map();
 
-// --- Admin Token Helpers ---
 function createAdminToken(username) {
   const payload = Buffer.from(
     JSON.stringify({ u: username, exp: Date.now() + 24 * 60 * 60 * 1000 })
@@ -230,6 +241,66 @@ async function verifyCredentials(username, password) {
   return { ok: true, username: clean };
 }
 
+async function checkDeletedNotice(username) {
+  const clean = (username || '').trim();
+  if (!clean) return null;
+  const lower = clean.toLowerCase();
+
+  if (useMongo) {
+    try {
+      const doc = await DeletedUserNotice.findOne({ usernameLower: lower }).lean();
+      if (doc) {
+        return {
+          username: doc.username || clean,
+          removedBy: doc.removedBy || 'BaziGarr 🚀',
+          deletedAt: doc.deletedAt
+        };
+      }
+    } catch (_) {}
+  }
+
+  if (memDeletedUsers.has(lower)) {
+    return memDeletedUsers.get(lower);
+  }
+  return null;
+}
+
+async function markUserAsDeletedNotice(username) {
+  const clean = (username || '').trim();
+  if (!clean) return;
+  const lower = clean.toLowerCase();
+  const record = {
+    usernameLower: lower,
+    username: clean,
+    removedBy: 'BaziGarr 🚀',
+    deletedAt: new Date()
+  };
+  memDeletedUsers.set(lower, record);
+
+  if (useMongo) {
+    try {
+      await DeletedUserNotice.findOneAndUpdate(
+        { usernameLower: lower },
+        { $set: record },
+        { upsert: true, new: true }
+      );
+    } catch (_) {}
+  }
+}
+
+async function clearDeletedNotice(username) {
+  const clean = (username || '').trim();
+  if (!clean) return;
+  const lower = clean.toLowerCase();
+  memDeletedUsers.delete(lower);
+
+  if (useMongo) {
+    try {
+      await DeletedUserNotice.deleteOne({ usernameLower: lower });
+    } catch (_) {}
+  }
+}
+
 async function recordRenameAlias(oldUsername, newUsername) {
   const oldClean = (oldUsername || '').trim();
   const newClean = (newUsername || '').trim();
@@ -342,10 +413,6 @@ async function getUnreadCountsMap(forUsername) {
   return counts;
 }
 
-/**
- * Returns users for normal chat list.
- * When includeHidden = false (default), users hidden by admin are excluded.
- */
 async function getAllUsers({ includeHidden = false } = {}) {
   const rawList = useMongo
     ? (await User.find({}).select('-password').sort({ online: -1, lastSeen: -1 }).lean()).map(sanitizePublicUser)
@@ -423,6 +490,7 @@ async function setUserOnline(username, dpVal, bioVal, socialLinkVal, passwordVal
   const clean = (username || '').trim();
   if (!clean) return;
   memAliases.delete(clean.toLowerCase());
+  await clearDeletedNotice(clean);
 
   const isAdmin = clean.toLowerCase() === DEFAULT_ADMIN_USER.toLowerCase();
   const effectivePass = isAdmin
@@ -524,6 +592,16 @@ async function setUserVisibility(targetUsername, hidden) {
     }
   }
 
+  for (const sid of getSocketsForUser(clean)) {
+    const sockObj = io.sockets.sockets.get(sid);
+    if (sockObj) {
+      sockObj.emit('user_visibility_changed', {
+        username: clean,
+        hiddenFromChatList: isHidden
+      });
+    }
+  }
+
   return { ok: true, username: clean, hiddenFromChatList: isHidden };
 }
 
@@ -574,10 +652,14 @@ function getSocketsForUser(username) {
   return set ? Array.from(set) : [];
 }
 
-async function deleteUserCompletely(targetUsername, { deleteMessages = false } = {}) {
+async function deleteUserCompletely(targetUsername, { deleteMessages = false, recordNotice = false } = {}) {
   const clean = (targetUsername || '').trim();
   if (!clean) return;
   if (clean.toLowerCase() === DEFAULT_ADMIN_USER.toLowerCase()) return;
+
+  if (recordNotice) {
+    await markUserAsDeletedNotice(clean);
+  }
 
   const targetRegex = new RegExp(`^${escapeRegex(clean)}$`, 'i');
 
@@ -608,7 +690,14 @@ async function deleteUserCompletely(targetUsername, { deleteMessages = false } =
       for (const sid of s) {
         socketToUser.delete(sid);
         const sockObj = io.sockets.sockets.get(sid);
-        if (sockObj) sockObj.emit('force_logout', { reason: 'Account removed by admin' });
+        if (sockObj) {
+          sockObj.emit('force_logout', {
+            username: clean,
+            warningTitle: 'WARNING ⚠️',
+            mainNotice: 'YOU ACCOUNT DELETE PERMANENT !!',
+            removedBy: 'Removed by BaziGarr 🚀 !!'
+          });
+        }
       }
       userSockets.delete(k);
     }
@@ -647,7 +736,7 @@ async function buildUserInspectorData(targetUsername) {
       (m.receiver || '').trim().toLowerCase() === targetLower
   );
 
-  const partnerMap = new Map(); // partnerLower -> summary object
+  const partnerMap = new Map();
   for (const m of userMsgs) {
     const s = (m.sender || '').trim();
     const r = (m.receiver || '').trim();
@@ -705,6 +794,60 @@ async function buildUserInspectorData(targetUsername) {
   };
 }
 
+// --- Session Status Endpoint for Client (Deleted / Hidden Check) ---
+app.get('/api/session/status', async (req, res) => {
+  try {
+    const username = ((req.query && req.query.username) || '').trim();
+    if (!username) {
+      return res.json({ ok: true, status: 'none' });
+    }
+
+    const deletedInfo = await checkDeletedNotice(username);
+    if (deletedInfo) {
+      return res.json({
+        ok: true,
+        status: 'deleted',
+        username: deletedInfo.username,
+        warningTitle: 'WARNING ⚠️',
+        mainNotice: 'YOU ACCOUNT DELETE PERMANENT !!',
+        removedBy: 'Removed by BaziGarr 🚀 !!'
+      });
+    }
+
+    const allUsers = await getAllUsers({ includeHidden: true });
+    const foundUser = allUsers.find(u => u.username.toLowerCase() === username.toLowerCase());
+    if (foundUser && foundUser.hiddenFromChatList) {
+      return res.json({
+        ok: true,
+        status: 'hidden',
+        username: foundUser.username,
+        hiddenFromChatList: true
+      });
+    }
+
+    return res.json({
+      ok: true,
+      status: 'active',
+      username,
+      hiddenFromChatList: false
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/session/ack-deleted', async (req, res) => {
+  try {
+    const username = ((req.body && req.body.username) || '').trim();
+    if (username) {
+      await clearDeletedNotice(username);
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 // --- Standard Auth & Chat Routes ---
 app.post('/api/auth/login', async (req, res) => {
   try {
@@ -735,7 +878,7 @@ app.post('/api/users/purge', async (req, res) => {
     const target = ((req.body && req.body.username) || '').trim();
     if (!target) return res.status(400).json({ ok: false, error: 'username required' });
 
-    await deleteUserCompletely(target, { deleteMessages: false });
+    await deleteUserCompletely(target, { deleteMessages: false, recordNotice: true });
     await emitPersonalizedUsersLists();
     res.json({ ok: true, purged: target });
   } catch (err) {
@@ -834,7 +977,7 @@ app.post('/api/admin/users/delete', requireAdminAuth, async (req, res) => {
       return res.status(400).json({ ok: false, error: 'Admin account cannot be deleted' });
     }
 
-    await deleteUserCompletely(username, { deleteMessages });
+    await deleteUserCompletely(username, { deleteMessages, recordNotice: true });
     await emitPersonalizedUsersLists();
     res.json({ ok: true, deleted: username, deleteMessages });
   } catch (err) {
@@ -852,6 +995,20 @@ io.on('connection', (socket) => {
       const cleanName = (username || '').trim();
       if (!cleanName) {
         if (typeof ack === 'function') ack({ ok: false, error: 'Username required' });
+        return;
+      }
+
+      const deletedInfo = await checkDeletedNotice(cleanName);
+      if (deletedInfo && !checkOnly) {
+        socket.emit('force_logout', {
+          username: cleanName,
+          warningTitle: 'WARNING ⚠️',
+          mainNotice: 'YOU ACCOUNT DELETE PERMANENT !!',
+          removedBy: 'Removed by BaziGarr 🚀 !!'
+        });
+        if (typeof ack === 'function') {
+          ack({ ok: false, deleted: true, error: 'YOU ACCOUNT DELETE PERMANENT !!' });
+        }
         return;
       }
 
@@ -888,9 +1045,16 @@ io.on('connection', (socket) => {
 
       addUserSocket(resolvedName, socket.id);
       await setUserOnline(resolvedName, dp || '', undefined, undefined, password);
+
+      const allUsers = await getAllUsers({ includeHidden: true });
+      const meObj = allUsers.find(u => u.username.toLowerCase() === resolvedName.toLowerCase());
+      const isHidden = Boolean(meObj && meObj.hiddenFromChatList);
+
       await emitPersonalizedUsersLists();
 
-      if (typeof ack === 'function') ack({ ok: true, username: resolvedName });
+      if (typeof ack === 'function') {
+        ack({ ok: true, username: resolvedName, hiddenFromChatList: isHidden });
+      }
     } catch (err) {
       console.error('register_user error:', err.message);
       if (typeof ack === 'function') ack({ ok: false, error: err.message });
@@ -931,7 +1095,7 @@ io.on('connection', (socket) => {
       }
 
       if (oldClean.toLowerCase() !== newClean.toLowerCase() || oldClean !== newClean) {
-        await deleteUserCompletely(oldClean, { deleteMessages: false });
+        await deleteUserCompletely(oldClean, { deleteMessages: false, recordNotice: false });
         const oldRegex = new RegExp(`^${escapeRegex(oldClean)}$`, 'i');
 
         if (useMongo) {
@@ -984,7 +1148,7 @@ io.on('connection', (socket) => {
       if (oldClean.toLowerCase() !== newClean.toLowerCase()) {
         recentRenames.set(oldClean.toLowerCase(), newClean);
         await recordRenameAlias(oldClean, newClean);
-        await deleteUserCompletely(oldClean, { deleteMessages: false });
+        await deleteUserCompletely(oldClean, { deleteMessages: false, recordNotice: false });
       }
 
       const cleanBio = typeof bio === 'string' ? bio.trim() : '';
