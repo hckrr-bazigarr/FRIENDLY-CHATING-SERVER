@@ -194,6 +194,60 @@
     .profile-details { margin-top: 10px; font-size: 13px; color: var(--muted); display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
     .profile-details span strong { color: var(--text); }
 
+    /* Blocked Contacts Box inside Inspector */
+    .blocked-panel {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-bottom: 14px;
+    }
+    .blocked-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+    .blocked-head h4 {
+      font-size: 13px;
+      font-weight: 700;
+      color: #fca5a5;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .blocked-count-pill {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(239, 68, 68, 0.16);
+      color: #fca5a5;
+      border: 1px solid rgba(239, 68, 68, 0.35);
+    }
+    .blocked-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .blocked-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--panel);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .blocked-empty {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
     .inspector-split {
       display: grid;
       grid-template-columns: 260px 1fr;
@@ -327,11 +381,24 @@
         </div>
 
         <div id="inspectorEmpty" class="inspector-empty">
-          Kisi bhi user par click karo taaki uski profile details, kis-kis se baat hui hai, aur poori chat history dikh sake.
+          Kisi bhi user par click karo taaki uski profile details, blocked contacts, kis-kis se baat hui hai, aur poori chat history dikh sake.
         </div>
 
         <div id="inspectorContent" style="display:none;flex-direction:column;flex:1;">
           <div id="profileHeader" class="profile-header"></div>
+
+          <div id="blockedPanel" class="blocked-panel">
+            <div class="blocked-head">
+              <h4>
+                <span>Blocked Contacts</span>
+                <span id="blockedCountBadge" class="blocked-count-pill">0</span>
+              </h4>
+              <span id="blockedSubHint" style="font-size:11px;color:var(--muted);">Click Unblock to remove block</span>
+            </div>
+            <div id="blockedContactsList" class="blocked-chips">
+              <span class="blocked-empty">Select a user to view blocked contacts.</span>
+            </div>
+          </div>
 
           <div class="inspector-split">
             <div class="partners-box">
@@ -355,6 +422,8 @@
     let allUsers = [];
     let selectedUsername = '';
     let currentInspectorData = null;
+    let currentBlockedUsers = [];
+    let userBlockedMap = {};
     let selectedPartnerKey = 'ALL';
 
     const loginView = document.getElementById('loginView');
@@ -432,7 +501,42 @@
       document.getElementById('statMessages').textContent = data.stats.totalMessages;
 
       allUsers = data.users || [];
+      await refreshUsersBlockedCounts();
       renderUsersList();
+    }
+
+    async function fetchUserBlockedList(username) {
+      const clean = String(username || '').trim();
+      if (!clean) return [];
+      try {
+        const res = await adminFetch(`/api/admin/users/${encodeURIComponent(clean)}/blocked`);
+        if (res && res.ok && Array.isArray(res.blockedUsers)) {
+          return res.blockedUsers.map(x => String(x).trim().toLowerCase()).filter(Boolean);
+        }
+      } catch (_) {}
+      try {
+        const res2 = await adminFetch(`/api/admin/blocked-list?user=${encodeURIComponent(clean)}`);
+        if (res2 && res2.ok && Array.isArray(res2.blockedUsers)) {
+          return res2.blockedUsers.map(x => String(x).trim().toLowerCase()).filter(Boolean);
+        }
+      } catch (_) {}
+      return [];
+    }
+
+    async function refreshUsersBlockedCounts() {
+      const nextMap = {};
+      await Promise.all(
+        (allUsers || []).map(async (u) => {
+          const key = String(u.username || '').trim().toLowerCase();
+          if (!key) return;
+          if (Array.isArray(u.blockedUsers) && u.blockedUsers.length > 0) {
+            nextMap[key] = u.blockedUsers.map(x => String(x).trim().toLowerCase()).filter(Boolean);
+          } else {
+            nextMap[key] = await fetchUserBlockedList(u.username);
+          }
+        })
+      );
+      userBlockedMap = nextMap;
     }
 
     function renderUsersList() {
@@ -450,6 +554,7 @@
         const isSelected = selectedUsername.toLowerCase() === u.username.toLowerCase();
         const isAdminAccount = u.username.toLowerCase() === 'bazigarr';
         const lastSeenText = u.lastSeen ? new Date(u.lastSeen).toLocaleString() : 'N/A';
+        const blockedCount = (userBlockedMap[(u.username || '').toLowerCase()] || []).length;
 
         return `
           <div class="user-item ${isSelected ? 'active' : ''}" onclick="inspectUser('${escapeAttr(u.username)}')">
@@ -459,7 +564,7 @@
                 <span>${escapeHtml(u.username)}</span>
                 ${u.hiddenFromChatList ? `<span class="tag-hidden">HIDDEN</span>` : ''}
               </div>
-              <span style="font-size:11px;color:var(--muted);">${u.messageCount || 0} msgs</span>
+              <span style="font-size:11px;color:var(--muted);">${u.messageCount || 0} msgs · ${blockedCount} blocked</span>
             </div>
             <div class="user-meta">
               <span>${u.online ? 'Online' : 'Offline'}</span>
@@ -510,6 +615,7 @@
         if (selectedUsername.toLowerCase() === username.toLowerCase()) {
           selectedUsername = '';
           currentInspectorData = null;
+          currentBlockedUsers = [];
           document.getElementById('inspectorContent').style.display = 'none';
           document.getElementById('inspectorEmpty').style.display = 'flex';
           document.getElementById('inspectingUserBadge').textContent = 'None selected';
@@ -529,11 +635,83 @@
       document.getElementById('inspectorEmpty').style.display = 'none';
       document.getElementById('inspectorContent').style.display = 'flex';
 
-      const data = await adminFetch(`/api/admin/users/${encodeURIComponent(username)}/details`);
+      const [data, blockedList] = await Promise.all([
+        adminFetch(`/api/admin/users/${encodeURIComponent(username)}/details`),
+        fetchUserBlockedList(username)
+      ]);
       if (!data.ok) return;
 
       currentInspectorData = data;
+      currentBlockedUsers = blockedList;
+      userBlockedMap[String(username || '').trim().toLowerCase()] = blockedList;
+      renderUsersList();
       renderInspector();
+    }
+
+    function renderBlockedContactsSection() {
+      const listEl = document.getElementById('blockedContactsList');
+      const countEl = document.getElementById('blockedCountBadge');
+      const hintEl = document.getElementById('blockedSubHint');
+      if (!listEl || !countEl) return;
+
+      const blockedArr = Array.isArray(currentBlockedUsers) ? currentBlockedUsers : [];
+      countEl.textContent = String(blockedArr.length);
+      if (hintEl) {
+        hintEl.textContent = blockedArr.length
+          ? `${selectedUsername} ne ${blockedArr.length} user ko block kiya hai`
+          : `${selectedUsername} ne kisi ko block nahi kiya hai`;
+      }
+
+      if (!blockedArr.length) {
+        listEl.innerHTML = `<span class="blocked-empty">Is user ne kisi bhi contact ko block nahi kiya hai.</span>`;
+        return;
+      }
+
+      listEl.innerHTML = blockedArr.map((targetUser) => {
+        const matchedUser = allUsers.find(u => String(u.username || '').toLowerCase() === String(targetUser).toLowerCase());
+        const displayName = matchedUser ? matchedUser.username : targetUser;
+        return `
+          <div class="blocked-chip">
+            <span>🚫 ${escapeHtml(displayName)}</span>
+            <button
+              type="button"
+              class="btn btn-success btn-sm"
+              onclick="unblockUserContact('${escapeAttr(selectedUsername)}', '${escapeAttr(targetUser)}')"
+            >
+              Unblock
+            </button>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function unblockUserContact(blockerUsername, targetUsername) {
+      if (!blockerUsername || !targetUsername) return;
+      const confirmed = confirm(`Kya tum "${blockerUsername}" ki blocked list se "${targetUsername}" ko unblock karna chahte ho?`);
+      if (!confirmed) return;
+
+      let res = await adminFetch('/api/admin/unblock', {
+        method: 'POST',
+        body: JSON.stringify({ user: blockerUsername, blocker: blockerUsername, target: targetUsername })
+      });
+      if (!res || !res.ok) {
+        res = await adminFetch('/api/admin/unblock-user', {
+          method: 'POST',
+          body: JSON.stringify({ user: blockerUsername, blocker: blockerUsername, target: targetUsername })
+        });
+      }
+
+      if (res && res.ok) {
+        const updatedList = Array.isArray(res.blockedUsers)
+          ? res.blockedUsers.map(x => String(x).trim().toLowerCase()).filter(Boolean)
+          : await fetchUserBlockedList(blockerUsername);
+        currentBlockedUsers = updatedList;
+        userBlockedMap[String(blockerUsername).trim().toLowerCase()] = updatedList;
+        renderUsersList();
+        renderBlockedContactsSection();
+      } else {
+        alert((res && res.error) || 'Unblock failed');
+      }
     }
 
     function renderInspector() {
@@ -550,7 +728,7 @@
             ${profile.hiddenFromChatList ? `<span class="tag-hidden" style="margin-left:8px;">HIDDEN FROM CHAT LIST</span>` : ''}
           </div>
           <div style="font-size:12px;color:var(--muted);">
-            Total: <strong>${stats.totalMessages}</strong> | Sent: <strong>${stats.sentCount}</strong> | Received: <strong>${stats.receivedCount}</strong>
+            Total: <strong>${stats.totalMessages}</strong> | Sent: <strong>${stats.sentCount}</strong> | Received: <strong>${stats.receivedCount}</strong> | Blocked: <strong>${currentBlockedUsers.length}</strong>
           </div>
         </div>
         <div class="profile-details">
@@ -559,6 +737,8 @@
           <span><strong>Last Seen:</strong> ${profile.lastSeen ? escapeHtml(new Date(profile.lastSeen).toLocaleString()) : '—'}</span>
         </div>
       `;
+
+      renderBlockedContactsSection();
 
       document.getElementById('partnersCount').textContent = partners.length;
       const partnersEl = document.getElementById('partnersList');
@@ -650,7 +830,7 @@
     }
 
     function escapeAttr(str) {
-      return String(str || '').replace(/'/g, "\\'");
+      return String(str || '').replace(/'/g, "\'");
     }
 
     if (adminToken) {
