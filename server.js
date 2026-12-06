@@ -3,6 +3,7 @@ const http = require('http');
 const { Server } = require('socket.io');
 const mongoose = require('mongoose');
 const path = require('path');
+const crypto = require('crypto');
 
 const app = express();
 const server = http.createServer(app);
@@ -14,7 +15,11 @@ const io = new Server(server, {
 const PORT = process.env.PORT || 3000;
 const MONGO_URI = process.env.MONGO_URI || process.env.MONGODB_URI || '';
 
-app.use(express.json({ limit: '8mb' }));
+const DEFAULT_ADMIN_USER = process.env.AUTH_USERNAME || 'BaziGarr';
+const DEFAULT_ADMIN_PASS = process.env.AUTH_PASSWORD || 'Root@hckrr@';
+const ADMIN_TOKEN_SECRET = process.env.ADMIN_TOKEN_SECRET || crypto.randomBytes(24).toString('hex');
+
+app.use(express.json({ limit: '10mb' }));
 app.use(express.static(__dirname));
 
 function escapeRegex(str) {
@@ -27,14 +32,28 @@ function makeRoomId(userA, userB) {
     .join('__');
 }
 
+function sanitizePublicUser(u) {
+  return {
+    username: u.username,
+    dp: u.dp || '',
+    bio: u.bio || '',
+    socialLink: u.socialLink || '',
+    hiddenFromChatList: Boolean(u.hiddenFromChatList),
+    online: Boolean(u.online),
+    lastSeen: u.lastSeen || u.updatedAt || new Date()
+  };
+}
+
 let useMongo = false;
 
 const userSchema = new mongoose.Schema(
   {
     username: { type: String, required: true, unique: true, trim: true },
+    password: { type: String, default: '' },
     dp: { type: String, default: '' },
     bio: { type: String, default: '' },
     socialLink: { type: String, default: '' },
+    hiddenFromChatList: { type: Boolean, default: false },
     online: { type: Boolean, default: false },
     lastSeen: { type: Date, default: Date.now }
   },
@@ -89,6 +108,127 @@ const userSockets = new Map();
 const socketToUser = new Map();
 const recentRenames = new Map();
 const memAliases = new Map();
+const userActiveRoom = new Map();
+
+// --- Admin Token Helpers ---
+function createAdminToken(username) {
+  const payload = Buffer.from(
+    JSON.stringify({ u: username, exp: Date.now() + 24 * 60 * 60 * 1000 })
+  ).toString('base64url');
+  const sig = crypto.createHmac('sha256', ADMIN_TOKEN_SECRET).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifyAdminToken(token) {
+  if (!token || typeof token !== 'string') return false;
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  const [payload, sig] = parts;
+  const expectedSig = crypto.createHmac('sha256', ADMIN_TOKEN_SECRET).update(payload).digest('base64url');
+  if (sig.length !== expectedSig.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))) {
+    return false;
+  }
+  try {
+    const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    return Boolean(data && data.u && data.exp && Date.now() < data.exp);
+  } catch (_) {
+    return false;
+  }
+}
+
+function requireAdminAuth(req, res, next) {
+  const authHeader = req.headers.authorization || '';
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const bodyToken = (req.body && req.body.adminToken) || '';
+  const queryToken = (req.query && req.query.adminToken) || '';
+  const token = bearerToken || bodyToken || queryToken;
+
+  if (!verifyAdminToken(token)) {
+    return res.status(401).json({ ok: false, error: 'Unauthorized admin session' });
+  }
+  return next();
+}
+
+async function ensureDefaultCredentials() {
+  const targetName = DEFAULT_ADMIN_USER;
+  const targetPass = DEFAULT_ADMIN_PASS;
+
+  const existingMem = Array.from(memUsers.values()).find(
+    u => (u.username || '').toLowerCase() === targetName.toLowerCase()
+  );
+  if (existingMem) {
+    existingMem.username = targetName;
+    existingMem.password = targetPass;
+    memUsers.set(targetName, existingMem);
+  } else {
+    memUsers.set(targetName, {
+      username: targetName,
+      password: targetPass,
+      dp: '',
+      bio: '',
+      socialLink: '',
+      hiddenFromChatList: false,
+      online: false,
+      lastSeen: new Date()
+    });
+  }
+
+  if (useMongo) {
+    try {
+      await User.findOneAndUpdate(
+        { username: new RegExp(`^${escapeRegex(targetName)}$`, 'i') },
+        {
+          $set: { username: targetName, password: targetPass },
+          $setOnInsert: {
+            dp: '',
+            bio: '',
+            socialLink: '',
+            hiddenFromChatList: false,
+            online: false,
+            lastSeen: new Date()
+          }
+        },
+        { upsert: true, new: true }
+      );
+    } catch (err) {
+      console.error('ensureDefaultCredentials error:', err.message);
+    }
+  }
+}
+
+async function verifyCredentials(username, password) {
+  const clean = (username || '').trim();
+  const pass = typeof password === 'string' ? password : '';
+  if (!clean) return { ok: false, error: 'Username required' };
+
+  if (clean.toLowerCase() === DEFAULT_ADMIN_USER.toLowerCase()) {
+    if (pass !== DEFAULT_ADMIN_PASS) {
+      return { ok: false, error: 'Invalid password for BaziGarr' };
+    }
+    return { ok: true, username: DEFAULT_ADMIN_USER };
+  }
+
+  if (useMongo) {
+    const found = await User.findOne({
+      username: { $regex: `^${escapeRegex(clean)}$`, $options: 'i' }
+    }).lean();
+    if (found && found.password && found.password !== pass) {
+      return { ok: false, error: 'Invalid password' };
+    }
+    return { ok: true, username: found ? found.username : clean };
+  }
+
+  for (const u of memUsers.values()) {
+    if (u.username.toLowerCase() === clean.toLowerCase()) {
+      if (u.password && u.password !== pass) {
+        return { ok: false, error: 'Invalid password' };
+      }
+      return { ok: true, username: u.username };
+    }
+  }
+
+  return { ok: true, username: clean };
+}
 
 async function recordRenameAlias(oldUsername, newUsername) {
   const oldClean = (oldUsername || '').trim();
@@ -148,9 +288,6 @@ async function getRetiredAliasSet() {
   return retired;
 }
 
-
-const userActiveRoom = new Map(); // userLower -> roomId
-
 function setUserActiveRoom(username, roomId) {
   const key = (username || '').trim().toLowerCase();
   if (!key) return;
@@ -169,7 +306,7 @@ function getUserActiveRoom(username) {
 
 async function getUnreadCountsMap(forUsername) {
   const me = (forUsername || '').trim();
-  const counts = {}; // senderLower -> count
+  const counts = {};
   if (!me) return counts;
   const meRegex = new RegExp(`^${escapeRegex(me)}$`, 'i');
 
@@ -205,25 +342,15 @@ async function getUnreadCountsMap(forUsername) {
   return counts;
 }
 
-async function getAllUsers() {
+/**
+ * Returns users for normal chat list.
+ * When includeHidden = false (default), users hidden by admin are excluded.
+ */
+async function getAllUsers({ includeHidden = false } = {}) {
   const rawList = useMongo
-    ? (await User.find({}).sort({ online: -1, lastSeen: -1 }).lean()).map(u => ({
-        username: u.username,
-        dp: u.dp || '',
-        bio: u.bio || '',
-        socialLink: u.socialLink || '',
-        online: Boolean(u.online),
-        lastSeen: u.lastSeen || u.updatedAt || new Date()
-      }))
+    ? (await User.find({}).select('-password').sort({ online: -1, lastSeen: -1 }).lean()).map(sanitizePublicUser)
     : Array.from(memUsers.values())
-        .map(u => ({
-          username: u.username,
-          dp: u.dp || '',
-          bio: u.bio || '',
-          socialLink: u.socialLink || '',
-          online: Boolean(u.online),
-          lastSeen: u.lastSeen || new Date()
-        }))
+        .map(sanitizePublicUser)
         .sort((a, b) => Number(b.online) - Number(a.online));
 
   const deduped = new Map();
@@ -245,12 +372,14 @@ async function getAllUsers() {
   const retiredSet = await getRetiredAliasSet();
   return Array.from(deduped.values()).filter(u => {
     const key = (u.username || '').trim().toLowerCase();
-    return !retiredSet.has(key);
+    if (retiredSet.has(key)) return false;
+    if (!includeHidden && u.hiddenFromChatList) return false;
+    return true;
   });
 }
 
 async function getUsersListForViewer(viewerUsername) {
-  const baseList = await getAllUsers();
+  const baseList = await getAllUsers({ includeHidden: false });
   const vClean = (viewerUsername || '').trim();
   if (!vClean) return baseList;
   const unreadMap = await getUnreadCountsMap(vClean);
@@ -265,7 +394,7 @@ async function getUsersListForViewer(viewerUsername) {
 
 async function emitPersonalizedUsersLists() {
   try {
-    const baseList = await getAllUsers();
+    const baseList = await getAllUsers({ includeHidden: false });
     const emittedSocketIds = new Set();
 
     for (const [uname, sockSet] of userSockets.entries()) {
@@ -280,7 +409,6 @@ async function emitPersonalizedUsersLists() {
       }
     }
 
-    // Any connected sockets not yet mapped get base list
     for (const [sid, sockObj] of io.sockets.sockets.entries()) {
       if (!emittedSocketIds.has(sid)) {
         sockObj.emit('users_list', baseList);
@@ -291,26 +419,32 @@ async function emitPersonalizedUsersLists() {
   }
 }
 
-async function broadcastUsersList() {
-  try {
-    const list = await getAllUsers();
-    io.emit('users_list', list);
-  } catch (err) {
-    console.error('broadcastUsersList error:', err.message);
-  }
-}
-
-async function setUserOnline(username, dpVal, bioVal, socialLinkVal) {
+async function setUserOnline(username, dpVal, bioVal, socialLinkVal, passwordVal) {
   const clean = (username || '').trim();
   if (!clean) return;
   memAliases.delete(clean.toLowerCase());
+
+  const isAdmin = clean.toLowerCase() === DEFAULT_ADMIN_USER.toLowerCase();
+  const effectivePass = isAdmin
+    ? DEFAULT_ADMIN_PASS
+    : typeof passwordVal === 'string' && passwordVal
+    ? passwordVal
+    : undefined;
+
   if (useMongo) {
     await UserAlias.deleteMany({ oldNameLower: clean.toLowerCase() });
     await User.deleteMany({
       username: { $regex: `^${escapeRegex(clean)}$`, $options: 'i', $ne: clean }
     });
     const setFields = { online: true, lastSeen: new Date() };
-    const setOnInsertFields = { username: clean };
+    const setOnInsertFields = { username: clean, hiddenFromChatList: false };
+
+    if (effectivePass !== undefined) {
+      setFields.password = effectivePass;
+    } else {
+      setOnInsertFields.password = '';
+    }
+
     if (typeof dpVal === 'string' && dpVal.length > 0) {
       setFields.dp = dpVal;
     } else {
@@ -332,12 +466,21 @@ async function setUserOnline(username, dpVal, bioVal, socialLinkVal) {
       { upsert: true, new: true }
     );
   } else {
-    const prev = memUsers.get(clean) || { username: clean, dp: '', bio: '', socialLink: '' };
+    const prev = memUsers.get(clean) || {
+      username: clean,
+      password: '',
+      dp: '',
+      bio: '',
+      socialLink: '',
+      hiddenFromChatList: false
+    };
     memUsers.set(clean, {
       username: clean,
-      dp: typeof dpVal === 'string' && dpVal.length > 0 ? dpVal : (prev.dp || ''),
-      bio: typeof bioVal === 'string' ? bioVal.trim() : (prev.bio || ''),
-      socialLink: typeof socialLinkVal === 'string' ? socialLinkVal.trim() : (prev.socialLink || ''),
+      password: effectivePass !== undefined ? effectivePass : prev.password || '',
+      dp: typeof dpVal === 'string' && dpVal.length > 0 ? dpVal : prev.dp || '',
+      bio: typeof bioVal === 'string' ? bioVal.trim() : prev.bio || '',
+      socialLink: typeof socialLinkVal === 'string' ? socialLinkVal.trim() : prev.socialLink || '',
+      hiddenFromChatList: Boolean(prev.hiddenFromChatList),
       online: true,
       lastSeen: new Date()
     });
@@ -360,6 +503,28 @@ async function setUserOffline(username) {
       memUsers.set(clean, prev);
     }
   }
+}
+
+async function setUserVisibility(targetUsername, hidden) {
+  const clean = (targetUsername || '').trim();
+  if (!clean) return { ok: false, error: 'Username required' };
+  const isHidden = Boolean(hidden);
+
+  if (useMongo) {
+    await User.updateMany(
+      { username: { $regex: `^${escapeRegex(clean)}$`, $options: 'i' } },
+      { $set: { hiddenFromChatList: isHidden } }
+    );
+  }
+
+  for (const [k, u] of memUsers.entries()) {
+    if (k.toLowerCase() === clean.toLowerCase()) {
+      u.hiddenFromChatList = isHidden;
+      memUsers.set(k, u);
+    }
+  }
+
+  return { ok: true, username: clean, hiddenFromChatList: isHidden };
 }
 
 async function isNameTaken(candidate, excludeName = '') {
@@ -409,31 +574,156 @@ function getSocketsForUser(username) {
   return set ? Array.from(set) : [];
 }
 
-async function deleteUserCompletely(targetUsername) {
+async function deleteUserCompletely(targetUsername, { deleteMessages = false } = {}) {
   const clean = (targetUsername || '').trim();
   if (!clean) return;
+  if (clean.toLowerCase() === DEFAULT_ADMIN_USER.toLowerCase()) return;
+
+  const targetRegex = new RegExp(`^${escapeRegex(clean)}$`, 'i');
+
   if (useMongo) {
-    await User.deleteMany({
-      username: { $regex: `^${escapeRegex(clean)}$`, $options: 'i' }
-    });
+    await User.deleteMany({ username: targetRegex });
+    if (deleteMessages) {
+      await Message.deleteMany({ $or: [{ sender: targetRegex }, { receiver: targetRegex }] });
+    }
   }
+
   for (const key of Array.from(memUsers.keys())) {
     if (key.toLowerCase() === clean.toLowerCase()) {
       memUsers.delete(key);
     }
   }
+
+  if (deleteMessages) {
+    for (let i = memMessages.length - 1; i >= 0; i--) {
+      const m = memMessages[i];
+      if (targetRegex.test(m.sender || '') || targetRegex.test(m.receiver || '')) {
+        memMessages.splice(i, 1);
+      }
+    }
+  }
+
   for (const [k, s] of Array.from(userSockets.entries())) {
     if (k.toLowerCase() === clean.toLowerCase()) {
-      for (const sid of s) socketToUser.delete(sid);
+      for (const sid of s) {
+        socketToUser.delete(sid);
+        const sockObj = io.sockets.sockets.get(sid);
+        if (sockObj) sockObj.emit('force_logout', { reason: 'Account removed by admin' });
+      }
       userSockets.delete(k);
     }
   }
 }
 
+async function getAllMessagesStore() {
+  if (useMongo) {
+    return await Message.find({}).sort({ createdAt: 1 }).lean();
+  }
+  return [...memMessages].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+}
+
+async function buildUserInspectorData(targetUsername) {
+  const clean = (targetUsername || '').trim();
+  if (!clean) return null;
+
+  const allUsers = await getAllUsers({ includeHidden: true });
+  const profile =
+    allUsers.find(u => u.username.toLowerCase() === clean.toLowerCase()) || {
+      username: clean,
+      dp: '',
+      bio: '',
+      socialLink: '',
+      hiddenFromChatList: false,
+      online: false,
+      lastSeen: null
+    };
+
+  const allMsgs = await getAllMessagesStore();
+  const targetLower = clean.toLowerCase();
+
+  const userMsgs = allMsgs.filter(
+    m =>
+      (m.sender || '').trim().toLowerCase() === targetLower ||
+      (m.receiver || '').trim().toLowerCase() === targetLower
+  );
+
+  const partnerMap = new Map(); // partnerLower -> summary object
+  for (const m of userMsgs) {
+    const s = (m.sender || '').trim();
+    const r = (m.receiver || '').trim();
+    const isSender = s.toLowerCase() === targetLower;
+    const partnerName = isSender ? r : s;
+    if (!partnerName) continue;
+    const pKey = partnerName.toLowerCase();
+
+    if (!partnerMap.has(pKey)) {
+      const pUser = allUsers.find(u => u.username.toLowerCase() === pKey);
+      partnerMap.set(pKey, {
+        username: pUser ? pUser.username : partnerName,
+        dp: pUser ? pUser.dp : '',
+        online: pUser ? pUser.online : false,
+        hiddenFromChatList: pUser ? pUser.hiddenFromChatList : false,
+        totalMessages: 0,
+        sentByUser: 0,
+        receivedByUser: 0,
+        lastMessageText: '',
+        lastMessageAt: null
+      });
+    }
+
+    const entry = partnerMap.get(pKey);
+    entry.totalMessages += 1;
+    if (isSender) entry.sentByUser += 1;
+    else entry.receivedByUser += 1;
+
+    const msgTime = new Date(m.createdAt || 0);
+    if (!entry.lastMessageAt || msgTime >= new Date(entry.lastMessageAt)) {
+      entry.lastMessageAt = m.createdAt;
+      entry.lastMessageText = m.deletedForEveryone
+        ? '🚫 Message deleted'
+        : m.text || (m.image ? '📷 Photo' : '');
+    }
+  }
+
+  const partners = Array.from(partnerMap.values()).sort(
+    (a, b) => new Date(b.lastMessageAt || 0) - new Date(a.lastMessageAt || 0)
+  );
+
+  const sentCount = userMsgs.filter(m => (m.sender || '').trim().toLowerCase() === targetLower).length;
+  const receivedCount = userMsgs.filter(m => (m.receiver || '').trim().toLowerCase() === targetLower).length;
+
+  return {
+    profile,
+    stats: {
+      totalMessages: userMsgs.length,
+      sentCount,
+      receivedCount,
+      partnersCount: partners.length
+    },
+    partners,
+    messages: userMsgs
+  };
+}
+
+// --- Standard Auth & Chat Routes ---
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    const username = ((req.body && req.body.username) || '').trim();
+    const password = (req.body && req.body.password) || '';
+    const check = await verifyCredentials(username, password);
+    if (!check.ok) {
+      return res.status(401).json({ ok: false, error: check.error });
+    }
+    return res.json({ ok: true, username: check.username });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 app.get('/api/users', async (req, res) => {
   try {
     const viewer = ((req.query && req.query.user) || '').trim();
-    const users = viewer ? await getUsersListForViewer(viewer) : await getAllUsers();
+    const users = viewer ? await getUsersListForViewer(viewer) : await getAllUsers({ includeHidden: false });
     res.json({ ok: true, users });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
@@ -445,9 +735,108 @@ app.post('/api/users/purge', async (req, res) => {
     const target = ((req.body && req.body.username) || '').trim();
     if (!target) return res.status(400).json({ ok: false, error: 'username required' });
 
-    await deleteUserCompletely(target);
+    await deleteUserCompletely(target, { deleteMessages: false });
     await emitPersonalizedUsersLists();
     res.json({ ok: true, purged: target });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// --- Admin Page & Protected Admin APIs ---
+app.get('/admin', (req, res) => {
+  res.sendFile(path.join(__dirname, 'admin.html'));
+});
+
+app.post('/api/admin/login', async (req, res) => {
+  try {
+    const username = ((req.body && req.body.username) || '').trim();
+    const password = (req.body && req.body.password) || '';
+    if (
+      username.toLowerCase() !== DEFAULT_ADMIN_USER.toLowerCase() ||
+      password !== DEFAULT_ADMIN_PASS
+    ) {
+      return res.status(401).json({ ok: false, error: 'Invalid Admin Username or Password' });
+    }
+    const token = createAdminToken(DEFAULT_ADMIN_USER);
+    return res.json({ ok: true, username: DEFAULT_ADMIN_USER, token });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get('/api/admin/overview', requireAdminAuth, async (req, res) => {
+  try {
+    const users = await getAllUsers({ includeHidden: true });
+    const allMsgs = await getAllMessagesStore();
+    const hiddenCount = users.filter(u => u.hiddenFromChatList).length;
+    const onlineCount = users.filter(u => u.online).length;
+
+    const usersWithCounts = users.map(u => {
+      const uLower = (u.username || '').toLowerCase();
+      const msgCount = allMsgs.filter(
+        m =>
+          (m.sender || '').toLowerCase() === uLower ||
+          (m.receiver || '').toLowerCase() === uLower
+      ).length;
+      return { ...u, messageCount: msgCount };
+    });
+
+    res.json({
+      ok: true,
+      stats: {
+        totalUsers: users.length,
+        onlineUsers: onlineCount,
+        hiddenUsers: hiddenCount,
+        totalMessages: allMsgs.length
+      },
+      users: usersWithCounts
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get('/api/admin/users/:username/details', requireAdminAuth, async (req, res) => {
+  try {
+    const target = decodeURIComponent(req.params.username || '').trim();
+    if (!target) return res.status(400).json({ ok: false, error: 'Username required' });
+    const data = await buildUserInspectorData(target);
+    res.json({ ok: true, ...data });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/admin/users/visibility', requireAdminAuth, async (req, res) => {
+  try {
+    const username = ((req.body && req.body.username) || '').trim();
+    const hidden = Boolean(req.body && req.body.hidden);
+    if (!username) return res.status(400).json({ ok: false, error: 'Username required' });
+    if (username.toLowerCase() === DEFAULT_ADMIN_USER.toLowerCase()) {
+      return res.status(400).json({ ok: false, error: 'Admin account cannot be hidden' });
+    }
+
+    await setUserVisibility(username, hidden);
+    await emitPersonalizedUsersLists();
+    res.json({ ok: true, username, hiddenFromChatList: hidden });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/admin/users/delete', requireAdminAuth, async (req, res) => {
+  try {
+    const username = ((req.body && req.body.username) || '').trim();
+    const deleteMessages = Boolean(req.body && req.body.deleteMessages);
+    if (!username) return res.status(400).json({ ok: false, error: 'Username required' });
+    if (username.toLowerCase() === DEFAULT_ADMIN_USER.toLowerCase()) {
+      return res.status(400).json({ ok: false, error: 'Admin account cannot be deleted' });
+    }
+
+    await deleteUserCompletely(username, { deleteMessages });
+    await emitPersonalizedUsersLists();
+    res.json({ ok: true, deleted: username, deleteMessages });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }
@@ -458,7 +847,7 @@ app.get('/', (req, res) => {
 });
 
 io.on('connection', (socket) => {
-  socket.on('register_user', async ({ username, dp, checkOnly } = {}, ack) => {
+  socket.on('register_user', async ({ username, password, dp, checkOnly } = {}, ack) => {
     try {
       const cleanName = (username || '').trim();
       if (!cleanName) {
@@ -466,48 +855,71 @@ io.on('connection', (socket) => {
         return;
       }
 
+      const auth = await verifyCredentials(cleanName, password);
+      if (!auth.ok) {
+        if (typeof ack === 'function') ack({ ok: false, error: auth.error });
+        return;
+      }
+      const resolvedName = auth.username;
+
       const currentMapped = socketToUser.get(socket.id);
       if (
         currentMapped &&
-        currentMapped.toLowerCase() !== cleanName.toLowerCase() &&
-        recentRenames.get(cleanName.toLowerCase()) === currentMapped
+        currentMapped.toLowerCase() !== resolvedName.toLowerCase() &&
+        recentRenames.get(resolvedName.toLowerCase()) === currentMapped
       ) {
-        await setUserOnline(currentMapped, dp || '');
+        await setUserOnline(currentMapped, dp || '', undefined, undefined, password);
         await emitPersonalizedUsersLists();
         if (typeof ack === 'function') ack({ ok: true, username: currentMapped });
         return;
       }
 
-      const taken = await isNameTaken(cleanName, socketToUser.get(socket.id) || '');
+      const taken = await isNameTaken(resolvedName, socketToUser.get(socket.id) || '');
       if (checkOnly) {
         if (typeof ack === 'function') ack({ ok: !taken, taken });
         return;
       }
 
       const prevUser = socketToUser.get(socket.id);
-      if (prevUser && prevUser !== cleanName) {
+      if (prevUser && prevUser !== resolvedName) {
         const lastRemaining = removeUserSocket(socket.id);
         if (lastRemaining) await setUserOffline(lastRemaining);
       }
 
-      addUserSocket(cleanName, socket.id);
-      await setUserOnline(cleanName, dp || '');
+      addUserSocket(resolvedName, socket.id);
+      await setUserOnline(resolvedName, dp || '', undefined, undefined, password);
       await emitPersonalizedUsersLists();
 
-      if (typeof ack === 'function') ack({ ok: true, username: cleanName });
+      if (typeof ack === 'function') ack({ ok: true, username: resolvedName });
     } catch (err) {
       console.error('register_user error:', err.message);
       if (typeof ack === 'function') ack({ ok: false, error: err.message });
     }
   });
 
-  socket.on('update_profile', async ({ oldUsername, newUsername, dp, bio, socialLink } = {}, ack) => {
+  socket.on('update_profile', async ({ oldUsername, newUsername, password, dp, bio, socialLink } = {}, ack) => {
     try {
       const oldClean = (oldUsername || '').trim();
       const newClean = (newUsername || '').trim();
       if (!oldClean || !newClean) {
         if (typeof ack === 'function') ack({ ok: false, error: 'Invalid username' });
         return;
+      }
+
+      if (
+        oldClean.toLowerCase() === DEFAULT_ADMIN_USER.toLowerCase() &&
+        newClean.toLowerCase() !== DEFAULT_ADMIN_USER.toLowerCase()
+      ) {
+        if (typeof ack === 'function') ack({ ok: false, error: 'Cannot rename BaziGarr' });
+        return;
+      }
+
+      if (newClean.toLowerCase() === DEFAULT_ADMIN_USER.toLowerCase()) {
+        const auth = await verifyCredentials(newClean, password);
+        if (!auth.ok) {
+          if (typeof ack === 'function') ack({ ok: false, error: auth.error });
+          return;
+        }
       }
 
       if (oldClean.toLowerCase() !== newClean.toLowerCase()) {
@@ -519,7 +931,7 @@ io.on('connection', (socket) => {
       }
 
       if (oldClean.toLowerCase() !== newClean.toLowerCase() || oldClean !== newClean) {
-        await deleteUserCompletely(oldClean);
+        await deleteUserCompletely(oldClean, { deleteMessages: false });
         const oldRegex = new RegExp(`^${escapeRegex(oldClean)}$`, 'i');
 
         if (useMongo) {
@@ -572,12 +984,12 @@ io.on('connection', (socket) => {
       if (oldClean.toLowerCase() !== newClean.toLowerCase()) {
         recentRenames.set(oldClean.toLowerCase(), newClean);
         await recordRenameAlias(oldClean, newClean);
-        await deleteUserCompletely(oldClean);
+        await deleteUserCompletely(oldClean, { deleteMessages: false });
       }
 
       const cleanBio = typeof bio === 'string' ? bio.trim() : '';
       const cleanSocial = typeof socialLink === 'string' ? socialLink.trim() : '';
-      await setUserOnline(newClean, dp || '', cleanBio, cleanSocial);
+      await setUserOnline(newClean, dp || '', cleanBio, cleanSocial, password);
       const updatedUser = {
         username: newClean,
         dp: dp || '',
@@ -587,9 +999,8 @@ io.on('connection', (socket) => {
         lastSeen: new Date()
       };
 
-      const freshList = await getAllUsers();
-      io.emit('users_list', freshList);
-      if (typeof ack === 'function') ack({ ok: true, user: updatedUser, users: freshList });
+      await emitPersonalizedUsersLists();
+      if (typeof ack === 'function') ack({ ok: true, user: updatedUser });
     } catch (err) {
       console.error('update_profile error:', err.message);
       if (typeof ack === 'function') ack({ ok: false, error: err.message });
@@ -607,17 +1018,23 @@ io.on('connection', (socket) => {
 
       let messages = [];
       if (useMongo) {
-        const legacyRoomA = a.toLowerCase() === 'bazigarrr' ? makeRoomId('BaziGarr', b) : roomId;
-        const legacyRoomB = b.toLowerCase() === 'bazigarrr' ? makeRoomId(a, 'BaziGarr') : roomId;
+        const legacyRoomA = a.toLowerCase() === 'bazigarrr' ? makeRoomId(DEFAULT_ADMIN_USER, b) : roomId;
+        const legacyRoomB = b.toLowerCase() === 'bazigarrr' ? makeRoomId(a, DEFAULT_ADMIN_USER) : roomId;
         messages = await Message.find({
           $or: [
             { roomId },
             { roomId: legacyRoomA },
             { roomId: legacyRoomB },
-            { sender: { $regex: `^${escapeRegex(a)}$`, $options: 'i' }, receiver: { $regex: `^${escapeRegex(b)}$`, $options: 'i' } },
-            { sender: { $regex: `^${escapeRegex(b)}$`, $options: 'i' }, receiver: { $regex: `^${escapeRegex(a)}$`, $options: 'i' } },
-            { sender: 'BaziGarr', receiver: { $regex: `^${escapeRegex(b)}$`, $options: 'i' } },
-            { sender: { $regex: `^${escapeRegex(b)}$`, $options: 'i' }, receiver: 'BaziGarr' }
+            {
+              sender: { $regex: `^${escapeRegex(a)}$`, $options: 'i' },
+              receiver: { $regex: `^${escapeRegex(b)}$`, $options: 'i' }
+            },
+            {
+              sender: { $regex: `^${escapeRegex(b)}$`, $options: 'i' },
+              receiver: { $regex: `^${escapeRegex(a)}$`, $options: 'i' }
+            },
+            { sender: DEFAULT_ADMIN_USER, receiver: { $regex: `^${escapeRegex(b)}$`, $options: 'i' } },
+            { sender: { $regex: `^${escapeRegex(b)}$`, $options: 'i' }, receiver: DEFAULT_ADMIN_USER }
           ]
         })
           .sort({ createdAt: 1 })
@@ -956,6 +1373,8 @@ async function startServer() {
   } else {
     console.log('MONGO_URI not set, running with in-memory store');
   }
+
+  await ensureDefaultCredentials();
 
   if (useMongo) {
     try {
