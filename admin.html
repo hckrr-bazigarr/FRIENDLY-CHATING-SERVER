@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Panel — BaziGarr Control Center</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #131a26;
+      --panel-2: #192232;
+      --border: #253248;
+      --text: #e6edf7;
+      --muted: #8fa1bd;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    body { background: var(--bg); color: var(--text); min-height: 100vh; }
+
+    /* Login Screen */
+    .login-wrap {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .login-card {
+      width: 100%;
+      max-width: 390px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 28px;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.45);
+    }
+    .login-card h1 { font-size: 20px; margin-bottom: 6px; }
+    .login-card p { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
+    .field { margin-bottom: 14px; }
+    .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+    .field input {
+      width: 100%;
+      padding: 11px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      outline: none;
+    }
+    .field input:focus { border-color: var(--accent); }
+    .btn {
+      border: none;
+      border-radius: 8px;
+      padding: 9px 13px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      color: #fff;
+      background: var(--accent);
+      transition: 0.15s;
+    }
+    .btn:hover { background: var(--accent-hover); }
+    .btn-full { width: 100%; padding: 11px; }
+    .btn-warn { background: #b45309; }
+    .btn-warn:hover { background: var(--amber); color: #111; }
+    .btn-success { background: #047857; }
+    .btn-success:hover { background: var(--green); }
+    .btn-danger { background: #b91c1c; }
+    .btn-danger:hover { background: var(--red); }
+    .btn-ghost { background: var(--panel-2); border: 1px solid var(--border); color: var(--text); }
+    .btn-ghost:hover { border-color: var(--accent); }
+    .btn-sm { padding: 6px 10px; font-size: 12px; }
+    .error-msg { color: #f87171; font-size: 13px; margin-top: 10px; min-height: 18px; }
+
+    /* Dashboard Layout */
+    .app { display: none; min-height: 100vh; flex-direction: column; }
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 20px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand h2 { font-size: 17px; }
+    .badge {
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(59,130,246,0.18);
+      color: #93c5fd;
+      border: 1px solid rgba(59,130,246,0.35);
+    }
+    .top-actions { display: flex; gap: 8px; align-items: center; }
+
+    .stats-bar {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 12px;
+      padding: 16px 20px 0;
+    }
+    .stat-box {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+    }
+    .stat-box .num { font-size: 22px; font-weight: 700; margin-top: 4px; }
+    .stat-box .lbl { font-size: 12px; color: var(--muted); }
+
+    .grid-main {
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      gap: 16px;
+      padding: 16px 20px 24px;
+      flex: 1;
+    }
+    @media (max-width: 960px) {
+      .grid-main { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      min-height: 520px;
+    }
+    .card-title { font-size: 15px; font-weight: 700; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }
+    .search-box {
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      margin-bottom: 12px;
+      outline: none;
+    }
+    .user-list { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 680px; }
+    .user-item {
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      border-radius: 10px;
+      padding: 10px 12px;
+      cursor: pointer;
+      transition: 0.15s;
+    }
+    .user-item:hover { border-color: #475569; }
+    .user-item.active { border-color: var(--accent); background: rgba(59,130,246,0.12); }
+    .user-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .user-name { font-weight: 700; font-size: 14px; display: flex; align-items: center; gap: 7px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #64748b; display: inline-block; }
+    .dot.online { background: var(--green); }
+    .tag-hidden {
+      font-size: 10px;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: rgba(245,158,11,0.2);
+      color: #fbbf24;
+      border: 1px solid rgba(245,158,11,0.4);
+    }
+    .user-meta { font-size: 12px; color: var(--muted); margin-top: 4px; display: flex; justify-content: space-between; }
+    .user-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+
+    /* Inspector Panel */
+    .inspector-empty {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--muted);
+      font-size: 14px;
+      text-align: center;
+      padding: 30px;
+    }
+    .profile-header {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 14px;
+    }
+    .profile-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; align-items: center; }
+    .profile-details { margin-top: 10px; font-size: 13px; color: var(--muted); display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
+    .profile-details span strong { color: var(--text); }
+
+    .inspector-split {
+      display: grid;
+      grid-template-columns: 260px 1fr;
+      gap: 14px;
+      flex: 1;
+      min-height: 360px;
+    }
+    @media (max-width: 1120px) {
+      .inspector-split { grid-template-columns: 1fr; }
+    }
+    .partners-box, .chat-box {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      max-height: 470px;
+    }
+    .partners-box h4, .chat-box h4 { font-size: 13px; margin-bottom: 10px; color: #cbd5e1; }
+    .partner-item {
+      padding: 9px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      margin-bottom: 7px;
+      cursor: pointer;
+    }
+    .partner-item.active { border-color: var(--accent); background: rgba(59,130,246,0.16); }
+    .partner-item .p-name { font-weight: 600; font-size: 13px; display: flex; justify-content: space-between; }
+    .partner-item .p-sub { font-size: 11px; color: var(--muted); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .messages-stream {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding-right: 4px;
+    }
+    .msg-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 11px;
+      font-size: 13px;
+    }
+    .msg-head {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .msg-sender { font-weight: 700; color: #93c5fd; }
+    .msg-body { word-break: break-word; white-space: pre-wrap; }
+    .msg-img { max-width: 220px; max-height: 220px; border-radius: 6px; margin-top: 6px; display: block; }
+    .msg-flags { margin-top: 5px; font-size: 11px; color: var(--muted); display: flex; gap: 10px; flex-wrap: wrap; }
+  </style>
+</head>
+<body>
+
+  <!-- LOGIN VIEW -->
+  <div id="loginView" class="login-wrap">
+    <form id="loginForm" class="login-card">
+      <h1>Admin Control Panel</h1>
+      <p>Sign in with your admin credentials to manage users and inspect chats.</p>
+      <div class="field">
+        <label for="adminUser">Username</label>
+        <input id="adminUser" type="text" placeholder="BaziGarr" required autocomplete="username" />
+      </div>
+      <div class="field">
+        <label for="adminPass">Password</label>
+        <input id="adminPass" type="password" placeholder="Enter password" required autocomplete="current-password" />
+      </div>
+      <button type="submit" class="btn btn-full">Login to Admin Panel</button>
+      <div id="loginError" class="error-msg"></div>
+    </form>
+  </div>
+
+  <!-- DASHBOARD VIEW -->
+  <div id="dashboardView" class="app">
+    <div class="topbar">
+      <div class="brand">
+        <h2>BaziGarr Admin Panel</h2>
+        <span class="badge">LIVE MONITOR</span>
+      </div>
+      <div class="top-actions">
+        <a href="/" class="btn btn-ghost btn-sm" style="text-decoration:none;">Open Chat App</a>
+        <button id="refreshBtn" class="btn btn-ghost btn-sm">Refresh</button>
+        <button id="logoutBtn" class="btn btn-danger btn-sm">Logout</button>
+      </div>
+    </div>
+
+    <div class="stats-bar">
+      <div class="stat-box">
+        <div class="lbl">Total Users</div>
+        <div id="statUsers" class="num">0</div>
+      </div>
+      <div class="stat-box">
+        <div class="lbl">Online Now</div>
+        <div id="statOnline" class="num">0</div>
+      </div>
+      <div class="stat-box">
+        <div class="lbl">Hidden from Chat List</div>
+        <div id="statHidden" class="num">0</div>
+      </div>
+      <div class="stat-box">
+        <div class="lbl">Total Messages</div>
+        <div id="statMessages" class="num">0</div>
+      </div>
+    </div>
+
+    <div class="grid-main">
+      <!-- LEFT: USERS LIST -->
+      <div class="card">
+        <div class="card-title">
+          <span>Users Management</span>
+          <span id="userCountBadge" style="font-size:12px;color:var(--muted);">0</span>
+        </div>
+        <input id="userSearch" class="search-box" type="text" placeholder="Search username..." />
+        <div id="usersListEl" class="user-list"></div>
+      </div>
+
+      <!-- RIGHT: USER ACTIVITY & CHAT INSPECTOR -->
+      <div class="card">
+        <div class="card-title">
+          <span>User Activity & Chat Inspector</span>
+          <span id="inspectingUserBadge" style="font-size:12px;color:#93c5fd;">None selected</span>
+        </div>
+
+        <div id="inspectorEmpty" class="inspector-empty">
+          Kisi bhi user par click karo taaki uski profile details, kis-kis se baat hui hai, aur poori chat history dikh sake.
+        </div>
+
+        <div id="inspectorContent" style="display:none;flex-direction:column;flex:1;">
+          <div id="profileHeader" class="profile-header"></div>
+
+          <div class="inspector-split">
+            <div class="partners-box">
+              <h4>Chat Partners (<span id="partnersCount">0</span>)</h4>
+              <div id="partnersList" style="overflow-y:auto;flex:1;"></div>
+            </div>
+
+            <div class="chat-box">
+              <h4 id="chatHistoryTitle">All Messages</h4>
+              <div id="messagesStream" class="messages-stream"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const TOKEN_KEY = 'bazigarr_admin_token';
+    let adminToken = sessionStorage.getItem(TOKEN_KEY) || '';
+    let allUsers = [];
+    let selectedUsername = '';
+    let currentInspectorData = null;
+    let selectedPartnerKey = 'ALL';
+
+    const loginView = document.getElementById('loginView');
+    const dashboardView = document.getElementById('dashboardView');
+    const loginForm = document.getElementById('loginForm');
+    const loginError = document.getElementById('loginError');
+
+    async function adminFetch(url, options = {}) {
+      const headers = Object.assign(
+        { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        options.headers || {}
+      );
+      const res = await fetch(url, Object.assign({}, options, { headers }));
+      if (res.status === 401) {
+        logout();
+        throw new Error('Session expired');
+      }
+      return await res.json();
+    }
+
+    function showDashboard() {
+      loginView.style.display = 'none';
+      dashboardView.style.display = 'flex';
+      loadOverview();
+    }
+
+    function logout() {
+      adminToken = '';
+      sessionStorage.removeItem(TOKEN_KEY);
+      dashboardView.style.display = 'none';
+      loginView.style.display = 'flex';
+    }
+
+    loginForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      loginError.textContent = '';
+      const username = document.getElementById('adminUser').value.trim();
+      const password = document.getElementById('adminPass').value;
+
+      try {
+        const res = await fetch('/api/admin/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password })
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          loginError.textContent = data.error || 'Login failed';
+          return;
+        }
+        adminToken = data.token;
+        sessionStorage.setItem(TOKEN_KEY, adminToken);
+        showDashboard();
+      } catch (err) {
+        loginError.textContent = err.message || 'Network error';
+      }
+    });
+
+    document.getElementById('logoutBtn').addEventListener('click', logout);
+    document.getElementById('refreshBtn').addEventListener('click', async () => {
+      await loadOverview();
+      if (selectedUsername) {
+        await inspectUser(selectedUsername, false);
+      }
+    });
+    document.getElementById('userSearch').addEventListener('input', renderUsersList);
+
+    async function loadOverview() {
+      const data = await adminFetch('/api/admin/overview');
+      if (!data.ok) return;
+
+      document.getElementById('statUsers').textContent = data.stats.totalUsers;
+      document.getElementById('statOnline').textContent = data.stats.onlineUsers;
+      document.getElementById('statHidden').textContent = data.stats.hiddenUsers;
+      document.getElementById('statMessages').textContent = data.stats.totalMessages;
+
+      allUsers = data.users || [];
+      renderUsersList();
+    }
+
+    function renderUsersList() {
+      const q = (document.getElementById('userSearch').value || '').trim().toLowerCase();
+      const filtered = allUsers.filter(u => (u.username || '').toLowerCase().includes(q));
+      document.getElementById('userCountBadge').textContent = `${filtered.length}`;
+
+      const listEl = document.getElementById('usersListEl');
+      if (!filtered.length) {
+        listEl.innerHTML = `<div style="color:var(--muted);font-size:13px;padding:12px;">No users found.</div>`;
+        return;
+      }
+
+      listEl.innerHTML = filtered.map(u => {
+        const isSelected = selectedUsername.toLowerCase() === u.username.toLowerCase();
+        const isAdminAccount = u.username.toLowerCase() === 'bazigarr';
+        const lastSeenText = u.lastSeen ? new Date(u.lastSeen).toLocaleString() : 'N/A';
+
+        return `
+          <div class="user-item ${isSelected ? 'active' : ''}" onclick="inspectUser('${escapeAttr(u.username)}')">
+            <div class="user-top">
+              <div class="user-name">
+                <span class="dot ${u.online ? 'online' : ''}"></span>
+                <span>${escapeHtml(u.username)}</span>
+                ${u.hiddenFromChatList ? `<span class="tag-hidden">HIDDEN</span>` : ''}
+              </div>
+              <span style="font-size:11px;color:var(--muted);">${u.messageCount || 0} msgs</span>
+            </div>
+            <div class="user-meta">
+              <span>${u.online ? 'Online' : 'Offline'}</span>
+              <span>${escapeHtml(lastSeenText)}</span>
+            </div>
+            ${
+              isAdminAccount
+                ? `<div class="user-btns"><span style="font-size:11px;color:var(--muted);">Protected Admin Account</span></div>`
+                : `<div class="user-btns" onclick="event.stopPropagation();">
+                    ${
+                      u.hiddenFromChatList
+                        ? `<button class="btn btn-success btn-sm" onclick="toggleHide('${escapeAttr(u.username)}', false)">Unhide</button>`
+                        : `<button class="btn btn-warn btn-sm" onclick="toggleHide('${escapeAttr(u.username)}', true)">Hide from List</button>`
+                    }
+                    <button class="btn btn-danger btn-sm" onclick="deleteUser('${escapeAttr(u.username)}')">Delete</button>
+                  </div>`
+            }
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function toggleHide(username, hidden) {
+      const res = await adminFetch('/api/admin/users/visibility', {
+        method: 'POST',
+        body: JSON.stringify({ username, hidden })
+      });
+      if (res.ok) {
+        await loadOverview();
+        if (selectedUsername.toLowerCase() === username.toLowerCase()) {
+          await inspectUser(username, false);
+        }
+      } else {
+        alert(res.error || 'Action failed');
+      }
+    }
+
+    async function deleteUser(username) {
+      const removeMsgs = confirm(`Kya tum "${username}" ko permanent delete karna chahte ho?\n\nOK dabao toh user delete hoga. (Kya uske saare messages bhi delete karne hain? Agle prompt mein chun sakte ho)`);
+      if (!removeMsgs) return;
+      const deleteMessages = confirm(`Kya "${username}" ke saare chat messages bhi permanently delete karne hain?`);
+
+      const res = await adminFetch('/api/admin/users/delete', {
+        method: 'POST',
+        body: JSON.stringify({ username, deleteMessages })
+      });
+      if (res.ok) {
+        if (selectedUsername.toLowerCase() === username.toLowerCase()) {
+          selectedUsername = '';
+          currentInspectorData = null;
+          document.getElementById('inspectorContent').style.display = 'none';
+          document.getElementById('inspectorEmpty').style.display = 'flex';
+          document.getElementById('inspectingUserBadge').textContent = 'None selected';
+        }
+        await loadOverview();
+      } else {
+        alert(res.error || 'Delete failed');
+      }
+    }
+
+    async function inspectUser(username, resetPartner = true) {
+      selectedUsername = username;
+      if (resetPartner) selectedPartnerKey = 'ALL';
+      renderUsersList();
+
+      document.getElementById('inspectingUserBadge').textContent = username;
+      document.getElementById('inspectorEmpty').style.display = 'none';
+      document.getElementById('inspectorContent').style.display = 'flex';
+
+      const data = await adminFetch(`/api/admin/users/${encodeURIComponent(username)}/details`);
+      if (!data.ok) return;
+
+      currentInspectorData = data;
+      renderInspector();
+    }
+
+    function renderInspector() {
+      if (!currentInspectorData) return;
+      const { profile, stats, partners, messages } = currentInspectorData;
+
+      document.getElementById('profileHeader').innerHTML = `
+        <div class="profile-row">
+          <div>
+            <strong style="font-size:16px;">${escapeHtml(profile.username)}</strong>
+            <span style="margin-left:8px;font-size:12px;color:${profile.online ? '#34d399' : '#94a3b8'};">
+              ● ${profile.online ? 'Online' : 'Offline'}
+            </span>
+            ${profile.hiddenFromChatList ? `<span class="tag-hidden" style="margin-left:8px;">HIDDEN FROM CHAT LIST</span>` : ''}
+          </div>
+          <div style="font-size:12px;color:var(--muted);">
+            Total: <strong>${stats.totalMessages}</strong> | Sent: <strong>${stats.sentCount}</strong> | Received: <strong>${stats.receivedCount}</strong>
+          </div>
+        </div>
+        <div class="profile-details">
+          <span><strong>Bio:</strong> ${escapeHtml(profile.bio || '—')}</span>
+          <span><strong>Social:</strong> ${escapeHtml(profile.socialLink || '—')}</span>
+          <span><strong>Last Seen:</strong> ${profile.lastSeen ? escapeHtml(new Date(profile.lastSeen).toLocaleString()) : '—'}</span>
+        </div>
+      `;
+
+      document.getElementById('partnersCount').textContent = partners.length;
+      const partnersEl = document.getElementById('partnersList');
+      partnersEl.innerHTML = `
+        <div class="partner-item ${selectedPartnerKey === 'ALL' ? 'active' : ''}" onclick="selectPartner('ALL')">
+          <div class="p-name">
+            <span>All Chats</span>
+            <span>${messages.length}</span>
+          </div>
+          <div class="p-sub">Saare partners ki combined chat</div>
+        </div>
+        ${partners.map(p => {
+          const pKey = p.username.toLowerCase();
+          return `
+            <div class="partner-item ${selectedPartnerKey === pKey ? 'active' : ''}" onclick="selectPartner('${escapeAttr(pKey)}')">
+              <div class="p-name">
+                <span>${escapeHtml(p.username)} ${p.hiddenFromChatList ? '<span class="tag-hidden">HIDDEN</span>' : ''}</span>
+                <span>${p.totalMessages}</span>
+              </div>
+              <div class="p-sub">${escapeHtml(p.lastMessageText || 'No text')}</div>
+            </div>
+          `;
+        }).join('')}
+      `;
+
+      renderFilteredMessages();
+    }
+
+    function selectPartner(key) {
+      selectedPartnerKey = key;
+      renderInspector();
+    }
+
+    function renderFilteredMessages() {
+      if (!currentInspectorData) return;
+      const { messages } = currentInspectorData;
+      const targetLower = selectedUsername.toLowerCase();
+
+      const filtered =
+        selectedPartnerKey === 'ALL'
+          ? messages
+          : messages.filter(m => {
+              const s = (m.sender || '').toLowerCase();
+              const r = (m.receiver || '').toLowerCase();
+              const other = s === targetLower ? r : s;
+              return other === selectedPartnerKey;
+            });
+
+      document.getElementById('chatHistoryTitle').textContent =
+        selectedPartnerKey === 'ALL'
+          ? `All Chat History (${filtered.length})`
+          : `Chat with ${selectedPartnerKey} (${filtered.length})`;
+
+      const streamEl = document.getElementById('messagesStream');
+      if (!filtered.length) {
+        streamEl.innerHTML = `<div style="color:var(--muted);font-size:13px;padding:12px;">No messages found.</div>`;
+        return;
+      }
+
+      streamEl.innerHTML = filtered.map(m => {
+        const timeStr = m.createdAt ? new Date(m.createdAt).toLocaleString() : '';
+        const flags = [];
+        if (m.edited) flags.push('Edited');
+        if (m.deletedForEveryone) flags.push('Deleted for everyone');
+        if (Array.isArray(m.readBy) && m.readBy.length > 0) flags.push(`Read by: ${m.readBy.join(', ')}`);
+
+        return `
+          <div class="msg-card">
+            <div class="msg-head">
+              <span><span class="msg-sender">${escapeHtml(m.sender)}</span> → <strong>${escapeHtml(m.receiver)}</strong></span>
+              <span>${escapeHtml(timeStr)}</span>
+            </div>
+            <div class="msg-body">${escapeHtml(m.text || '')}</div>
+            ${m.image ? `<img class="msg-img" src="${m.image}" alt="chat media" />` : ''}
+            ${flags.length ? `<div class="msg-flags">${flags.map(f => `<span>• ${escapeHtml(f)}</span>`).join('')}</div>` : ''}
+          </div>
+        `;
+      }).join('');
+
+      streamEl.scrollTop = streamEl.scrollHeight;
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function escapeAttr(str) {
+      return String(str || '').replace(/'/g, "\\'");
+    }
+
+    if (adminToken) {
+      showDashboard();
+    }
+  </script>
+</body>
+</html>
