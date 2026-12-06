@@ -39,12 +39,99 @@ function sanitizePublicUser(u) {
     bio: u.bio || '',
     socialLink: u.socialLink || '',
     hiddenFromChatList: Boolean(u.hiddenFromChatList),
+    blockedUsers: Array.isArray(u.blockedUsers) ? u.blockedUsers.map(x => String(x).trim().toLowerCase()).filter(Boolean) : [],
     online: Boolean(u.online),
     lastSeen: u.lastSeen || u.updatedAt || new Date()
   };
 }
 
 let useMongo = false;
+
+function normalizeUserKey(name) {
+  return String(name || '').trim().toLowerCase();
+}
+
+async function getUserBlockedArray(username) {
+  const key = normalizeUserKey(username);
+  if (!key) return [];
+  if (useMongo) {
+    try {
+      const doc = await User.findOne({ username: new RegExp(`^${escapeRegex(key)}$`, 'i') }).lean();
+      if (doc && Array.isArray(doc.blockedUsers)) {
+        return [...new Set(doc.blockedUsers.map(normalizeUserKey).filter(Boolean))];
+      }
+    } catch (_) {}
+  }
+  for (const [k, u] of memUsers.entries()) {
+    if (k.toLowerCase() === key || normalizeUserKey(u.username) === key) {
+      return [...new Set((u.blockedUsers || []).map(normalizeUserKey).filter(Boolean))];
+    }
+  }
+  return [];
+}
+
+async function setBlockedStateBetweenUsers(blockerName, targetName, shouldBlock) {
+  const blockerKey = normalizeUserKey(blockerName);
+  const targetKey = normalizeUserKey(targetName);
+  if (!blockerKey || !targetKey || blockerKey === targetKey) {
+    return { ok: false, error: 'Invalid blocker or target' };
+  }
+
+  let currentList = await getUserBlockedArray(blockerKey);
+  const set = new Set(currentList);
+  if (shouldBlock) set.add(targetKey);
+  else set.delete(targetKey);
+  const nextList = [...set];
+
+  for (const [k, u] of memUsers.entries()) {
+    if (k.toLowerCase() === blockerKey || normalizeUserKey(u.username) === blockerKey) {
+      u.blockedUsers = nextList;
+      memUsers.set(k, u);
+    }
+  }
+
+  if (useMongo) {
+    try {
+      const op = shouldBlock
+        ? { $addToSet: { blockedUsers: targetKey } }
+        : { $pull: { blockedUsers: targetKey } };
+      await User.updateMany(
+        { username: new RegExp(`^${escapeRegex(blockerKey)}$`, 'i') },
+        op
+      );
+    } catch (_) {}
+  }
+
+  const payload = {
+    blocker: blockerKey,
+    target: targetKey,
+    blocked: Boolean(shouldBlock)
+  };
+
+  for (const [uname, sockSet] of userSockets.entries()) {
+    const uKey = normalizeUserKey(uname);
+    if (uKey === blockerKey || uKey === targetKey) {
+      for (const sid of sockSet) {
+        io.to(sid).emit('user_block_updated', payload);
+      }
+    }
+  }
+
+  await emitPersonalizedUsersLists();
+  return { ok: true, blocker: blockerKey, target: targetKey, blocked: Boolean(shouldBlock), blockedUsers: nextList };
+}
+
+async function isPairBlocked(userA, userB) {
+  const aKey = normalizeUserKey(userA);
+  const bKey = normalizeUserKey(userB);
+  if (!aKey || !bKey) return false;
+  const aBlocked = await getUserBlockedArray(aKey);
+  if (aBlocked.includes(bKey)) return true;
+  const bBlocked = await getUserBlockedArray(bKey);
+  if (bBlocked.includes(aKey)) return true;
+  return false;
+}
+
 
 const userSchema = new mongoose.Schema(
   {
@@ -54,6 +141,7 @@ const userSchema = new mongoose.Schema(
     bio: { type: String, default: '' },
     socialLink: { type: String, default: '' },
     hiddenFromChatList: { type: Boolean, default: false },
+    blockedUsers: { type: [String], default: [] },
     online: { type: Boolean, default: false },
     lastSeen: { type: Date, default: Date.now }
   },
@@ -985,6 +1073,56 @@ app.post('/api/admin/users/delete', requireAdminAuth, async (req, res) => {
   }
 });
 
+
+// --- Admin Specific User Blocked List & Unblock Endpoints ---
+app.get('/api/admin/users/:username/blocked', requireAdminAuth, async (req, res) => {
+  try {
+    const target = decodeURIComponent(req.params.username || '').trim();
+    if (!target) return res.status(400).json({ ok: false, error: 'Username required' });
+    const blockedUsers = await getUserBlockedArray(target);
+    res.json({ ok: true, username: target, blockedUsers });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get('/api/admin/blocked-list', async (req, res) => {
+  try {
+    const target = ((req.query && (req.query.user || req.query.username)) || '').trim();
+    if (!target) return res.status(400).json({ ok: false, error: 'Username required' });
+    const blockedUsers = await getUserBlockedArray(target);
+    res.json({ ok: true, username: target, blockedUsers });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/admin/unblock', requireAdminAuth, async (req, res) => {
+  try {
+    const blocker = ((req.body && (req.body.user || req.body.blocker || req.body.username)) || '').trim();
+    const target = ((req.body && (req.body.target || req.body.blockedUser)) || '').trim();
+    if (!blocker || !target) return res.status(400).json({ ok: false, error: 'user and target required' });
+    const result = await setBlockedStateBetweenUsers(blocker, target, false);
+    if (!result.ok) return res.status(400).json(result);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/admin/unblock-user', async (req, res) => {
+  try {
+    const blocker = ((req.body && (req.body.user || req.body.blocker || req.body.username)) || '').trim();
+    const target = ((req.body && (req.body.target || req.body.blockedUser)) || '').trim();
+    if (!blocker || !target) return res.status(400).json({ ok: false, error: 'user and target required' });
+    const result = await setBlockedStateBetweenUsers(blocker, target, false);
+    if (!result.ok) return res.status(400).json(result);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'index.html'));
 });
@@ -1026,7 +1164,21 @@ io.on('connection', (socket) => {
         recentRenames.get(resolvedName.toLowerCase()) === currentMapped
       ) {
         await setUserOnline(currentMapped, dp || '', undefined, undefined, password);
-        await emitPersonalizedUsersLists();
+        const myBlockedList = await getUserBlockedArray(resolvedName);
+      const allRaw = await getAllUsers({ includeHidden: true });
+      const resolvedLower = normalizeUserKey(resolvedName);
+      const blockedByList = [];
+      for (const candidateUser of allRaw) {
+        const cKey = normalizeUserKey(candidateUser.username);
+        if (!cKey || cKey === resolvedLower) continue;
+        const cBlocked = await getUserBlockedArray(cKey);
+        if (cBlocked.includes(resolvedLower)) blockedByList.push(cKey);
+      }
+      socket.emit('block_state_sync', {
+        blockedUsers: myBlockedList,
+        blockedByUsers: blockedByList
+      });
+      await emitPersonalizedUsersLists();
         if (typeof ack === 'function') ack({ ok: true, username: currentMapped });
         return;
       }
@@ -1266,6 +1418,7 @@ io.on('connection', (socket) => {
       const cleanText = typeof text === 'string' ? text.trim() : '';
       const cleanImage = typeof image === 'string' ? image : '';
       if (!s || !r || (!cleanText && !cleanImage)) return;
+      if (await isPairBlocked(s, r)) return;
 
       const roomId = makeRoomId(s, r);
       socket.join(roomId);
@@ -1511,6 +1664,34 @@ io.on('connection', (socket) => {
     if (!to) return;
     for (const sid of getSocketsForUser(to)) {
       io.to(sid).emit('webrtc_call_ended', { from });
+    }
+  });
+
+
+  socket.on('set_block_user', async ({ blocker, target, blocked } = {}, ack) => {
+    try {
+      const res = await setBlockedStateBetweenUsers(blocker, target, Boolean(blocked));
+      if (typeof ack === 'function') ack(res);
+    } catch (err) {
+      if (typeof ack === 'function') ack({ ok: false, error: err.message });
+    }
+  });
+
+  socket.on('admin_get_blocked_list', async ({ username } = {}, ack) => {
+    try {
+      const blockedUsers = await getUserBlockedArray(username);
+      if (typeof ack === 'function') ack({ ok: true, username, blockedUsers });
+    } catch (err) {
+      if (typeof ack === 'function') ack({ ok: false, blockedUsers: [] });
+    }
+  });
+
+  socket.on('admin_unblock_user', async ({ username, target } = {}, ack) => {
+    try {
+      const res = await setBlockedStateBetweenUsers(username, target, false);
+      if (typeof ack === 'function') ack(res);
+    } catch (err) {
+      if (typeof ack === 'function') ack({ ok: false, error: err.message });
     }
   });
 
