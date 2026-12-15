@@ -5352,7 +5352,7 @@
         const inputEl = document.getElementById('chatUnlockPassInput');
         const entered = (inputEl ? inputEl.value : '').trim();
         if (!entered || entered !== lockData.password) {
-            showRedLockError('chatUnlockErrorMsg', 'Your answers is Wrong ❌ , Please enter correct password to Set New Chat lock 🔒 Password !!');
+            showRedLockError('chatUnlockErrorMsg', 'Your Password Invalid ❌ Please Enter Correct Password 🔑');
             return;
         }
         hideRedLockError('chatUnlockErrorMsg');
