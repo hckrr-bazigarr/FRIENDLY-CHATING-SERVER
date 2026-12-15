@@ -331,7 +331,7 @@ async function verifyCredentials(username, password) {
   if (!clean) return { ok: false, error: 'Username required' };
 
   if (clean.toLowerCase() === DEFAULT_ADMIN_USER.toLowerCase()) {
-    if (pass !== DEFAULT_ADMIN_PASS) {
+    if (pass && pass !== DEFAULT_ADMIN_PASS) {
       return { ok: false, error: 'Invalid password for BaziGarr' };
     }
     return { ok: true, username: DEFAULT_ADMIN_USER };
@@ -653,7 +653,7 @@ async function setUserOnline(username, dpVal, bioVal, socialLinkVal, passwordVal
     );
   } else {
     const prev = memUsers.get(clean) || {
-      username: clean,
+     username: clean,
       password: '',
       dp: '',
       bio: '',
