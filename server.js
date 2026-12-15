@@ -1761,8 +1761,8 @@ io.on('connection', (socket) => {
     }
   });
 
-  // WebRTC Voice Calling Signaling
-  socket.on('webrtc_call_user', async ({ to, from, offer } = {}) => {
+  // WebRTC Voice & Video Calling Signaling
+  socket.on('webrtc_call_user', async ({ to, from, offer, isVideo } = {}) => {
     const target = (to || '').trim();
     const caller = (from || socketToUser.get(socket.id) || '').trim();
     if (!target || !offer) return;
@@ -1776,7 +1776,7 @@ io.on('connection', (socket) => {
       return;
     }
     for (const sid of targetSids) {
-      io.to(sid).emit('webrtc_incoming_call', { from: caller, offer });
+      io.to(sid).emit('webrtc_incoming_call', { from: caller, offer, isVideo: Boolean(isVideo) });
     }
   });
 
