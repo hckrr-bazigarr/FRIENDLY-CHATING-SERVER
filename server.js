@@ -91,12 +91,8 @@ async function emitBlockSyncToUser(username) {
   if (!key) return;
   const blockedUsers = await getUserBlockedArray(key);
   const blockedByUsers = await getBlockedByList(key);
-  for (const [uname, sockSet] of userSockets.entries()) {
-    if (normalizeUserKey(uname) === key) {
-      for (const sid of sockSet) {
-        io.to(sid).emit('block_state_sync', { blockedUsers, blockedByUsers });
-      }
-    }
+  for (const sid of getSocketsForUser(key)) {
+    io.to(sid).emit('block_state_sync', { blockedUsers, blockedByUsers });
   }
 }
 
@@ -767,8 +763,19 @@ function removeUserSocket(socketId) {
 }
 
 function getSocketsForUser(username) {
-  const set = userSockets.get(username);
-  return set ? Array.from(set) : [];
+  const targetKey = normalizeUserKey(username);
+  if (!targetKey) return [];
+  const ids = new Set();
+  for (const [uname, sockSet] of userSockets.entries()) {
+    if (normalizeUserKey(uname) === targetKey) {
+      for (const sid of sockSet) {
+        if (io.sockets.sockets.has(sid)) {
+          ids.add(sid);
+        }
+      }
+    }
+  }
+  return Array.from(ids);
 }
 
 async function deleteUserCompletely(targetUsername, { deleteMessages = false, recordNotice = false } = {}) {
@@ -1654,32 +1661,49 @@ io.on('connection', (socket) => {
     }
   });
 
+  // WebRTC Voice Calling Signaling (case-safe socket lookup & availability check)
   socket.on('webrtc_call_user', async ({ to, from, offer } = {}) => {
-    if (!to || !offer) return;
-    if (from && (await isPairBlocked(from, to))) return;
-    for (const sid of getSocketsForUser(to)) {
-      io.to(sid).emit('webrtc_incoming_call', { from, offer });
+    const target = (to || '').trim();
+    const caller = (from || socketToUser.get(socket.id) || '').trim();
+    if (!target || !offer) return;
+    if (caller && (await isPairBlocked(caller, target))) {
+      socket.emit('webrtc_call_unavailable', { from: target, reason: 'blocked' });
+      return;
+    }
+    const targetSids = getSocketsForUser(target);
+    if (!targetSids.length) {
+      socket.emit('webrtc_call_unavailable', { from: target, reason: 'offline' });
+      return;
+    }
+    for (const sid of targetSids) {
+      io.to(sid).emit('webrtc_incoming_call', { from: caller, offer });
     }
   });
 
   socket.on('webrtc_answer_call', ({ to, from, answer } = {}) => {
-    if (!to || !answer) return;
-    for (const sid of getSocketsForUser(to)) {
-      io.to(sid).emit('webrtc_call_answered', { from, answer });
+    const target = (to || '').trim();
+    const answerer = (from || socketToUser.get(socket.id) || '').trim();
+    if (!target || !answer) return;
+    for (const sid of getSocketsForUser(target)) {
+      io.to(sid).emit('webrtc_call_answered', { from: answerer, answer });
     }
   });
 
   socket.on('webrtc_ice_candidate', ({ to, from, candidate } = {}) => {
-    if (!to || !candidate) return;
-    for (const sid of getSocketsForUser(to)) {
-      io.to(sid).emit('webrtc_ice_candidate', { from, candidate });
+    const target = (to || '').trim();
+    const sender = (from || socketToUser.get(socket.id) || '').trim();
+    if (!target || !candidate) return;
+    for (const sid of getSocketsForUser(target)) {
+      io.to(sid).emit('webrtc_ice_candidate', { from: sender, candidate });
     }
   });
 
   socket.on('webrtc_hangup', ({ to, from } = {}) => {
-    if (!to) return;
-    for (const sid of getSocketsForUser(to)) {
-      io.to(sid).emit('webrtc_call_ended', { from });
+    const target = (to || '').trim();
+    const sender = (from || socketToUser.get(socket.id) || '').trim();
+    if (!target) return;
+    for (const sid of getSocketsForUser(target)) {
+      io.to(sid).emit('webrtc_call_ended', { from: sender });
     }
   });
 
@@ -1711,6 +1735,18 @@ io.on('connection', (socket) => {
   });
 
   socket.on('disconnect', async () => {
+    const disconnectedUser = socketToUser.get(socket.id);
+    if (disconnectedUser) {
+      for (const [uname, sockSet] of userSockets.entries()) {
+        if (normalizeUserKey(uname) === normalizeUserKey(disconnectedUser)) {
+          for (const sid of sockSet) {
+            if (sid !== socket.id) {
+              io.to(sid).emit('webrtc_call_ended', { from: disconnectedUser });
+            }
+          }
+        }
+      }
+    }
     const offlineUsername = removeUserSocket(socket.id);
     if (offlineUsername) {
       setUserActiveRoom(offlineUsername, '');
