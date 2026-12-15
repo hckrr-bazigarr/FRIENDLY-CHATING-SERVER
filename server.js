@@ -19,6 +19,9 @@ const DEFAULT_ADMIN_USER = process.env.AUTH_USERNAME || 'BaziGarr';
 const DEFAULT_ADMIN_PASS = process.env.AUTH_PASSWORD || 'Root@hckrr@';
 const ADMIN_TOKEN_SECRET = process.env.ADMIN_TOKEN_SECRET || crypto.randomBytes(24).toString('hex');
 
+const INITIAL_MSG_LIMIT = 40;
+const OLDER_MSG_LIMIT = 40;
+
 app.use(express.json({ limit: '10mb' }));
 app.use(express.static(__dirname));
 
@@ -208,6 +211,8 @@ const messageSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+messageSchema.index({ roomId: 1, createdAt: -1 });
 
 const aliasSchema = new mongoose.Schema(
   {
@@ -830,6 +835,91 @@ async function deleteUserCompletely(targetUsername, { deleteMessages = false, re
   }
 }
 
+function buildRoomQueryFilter(a, b, roomId) {
+  const legacyRoomA = a.toLowerCase() === 'bazigarrr' ? makeRoomId(DEFAULT_ADMIN_USER, b) : roomId;
+  const legacyRoomB = b.toLowerCase() === 'bazigarrr' ? makeRoomId(a, DEFAULT_ADMIN_USER) : roomId;
+  return {
+    $or: [
+      { roomId },
+      { roomId: legacyRoomA },
+      { roomId: legacyRoomB },
+      {
+        sender: { $regex: `^${escapeRegex(a)}$`, $options: 'i' },
+        receiver: { $regex: `^${escapeRegex(b)}$`, $options: 'i' }
+      },
+      {
+        sender: { $regex: `^${escapeRegex(b)}$`, $options: 'i' },
+        receiver: { $regex: `^${escapeRegex(a)}$`, $options: 'i' }
+      },
+      { sender: DEFAULT_ADMIN_USER, receiver: { $regex: `^${escapeRegex(b)}$`, $options: 'i' } },
+      { sender: { $regex: `^${escapeRegex(b)}$`, $options: 'i' }, receiver: DEFAULT_ADMIN_USER }
+    ]
+  };
+}
+
+async function fetchRoomMessagesPaginated(userA, userB, { beforeId = '', limit = INITIAL_MSG_LIMIT } = {}) {
+  const a = (userA || '').trim();
+  const b = (userB || '').trim();
+  const roomId = makeRoomId(a, b);
+  const safeLimit = Math.max(1, Math.min(100, Number(limit) || INITIAL_MSG_LIMIT));
+
+  if (useMongo) {
+    const baseFilter = buildRoomQueryFilter(a, b, roomId);
+    const queryFilter = { ...baseFilter };
+
+    if (beforeId) {
+      let beforeDoc = null;
+      try {
+        beforeDoc = await Message.findById(beforeId).select('createdAt _id').lean();
+      } catch (_) {}
+      if (beforeDoc && beforeDoc.createdAt) {
+        queryFilter.$and = [
+          baseFilter,
+          {
+            $or: [
+              { createdAt: { $lt: beforeDoc.createdAt } },
+              { createdAt: beforeDoc.createdAt, _id: { $lt: beforeDoc._id } }
+            ]
+          }
+        ];
+      }
+    }
+
+    // Fetch newest first up to safeLimit + 1 to detect hasMore quickly
+    const descDocs = await Message.find(queryFilter)
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(safeLimit + 1)
+      .lean();
+
+    const hasMore = descDocs.length > safeLimit;
+    const sliced = hasMore ? descDocs.slice(0, safeLimit) : descDocs;
+    const messages = sliced.reverse();
+    return { roomId, messages, hasMore };
+  }
+
+  let matched = memMessages
+    .filter(
+      m =>
+        m.roomId === roomId ||
+        ((m.sender || '').toLowerCase() === a.toLowerCase() && (m.receiver || '').toLowerCase() === b.toLowerCase()) ||
+        ((m.sender || '').toLowerCase() === b.toLowerCase() && (m.receiver || '').toLowerCase() === a.toLowerCase())
+    )
+    .sort((x, y) => new Date(x.createdAt) - new Date(y.createdAt));
+
+  if (beforeId) {
+    const idx = matched.findIndex(m => String(m.id || m._id) === String(beforeId));
+    if (idx > 0) {
+      matched = matched.slice(0, idx);
+    } else if (idx === 0) {
+      matched = [];
+    }
+  }
+
+  const hasMore = matched.length > safeLimit;
+  const messages = hasMore ? matched.slice(matched.length - safeLimit) : matched;
+  return { roomId, messages, hasMore };
+}
+
 async function getAllMessagesStore() {
   if (useMongo) {
     return await Message.find({}).sort({ createdAt: 1 }).lean();
@@ -992,6 +1082,22 @@ app.get('/api/users', async (req, res) => {
     const viewer = ((req.query && req.query.user) || '').trim();
     const users = viewer ? await getUsersListForViewer(viewer) : await getAllUsers({ includeHidden: false });
     res.json({ ok: true, users });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get('/api/messages', async (req, res) => {
+  try {
+    const userA = ((req.query && req.query.userA) || '').trim();
+    const userB = ((req.query && req.query.userB) || '').trim();
+    const beforeId = ((req.query && req.query.beforeId) || '').trim();
+    const limit = Number((req.query && req.query.limit) || OLDER_MSG_LIMIT);
+    if (!userA || !userB) {
+      return res.status(400).json({ ok: false, error: 'userA and userB required' });
+    }
+    const result = await fetchRoomMessagesPaginated(userA, userB, { beforeId, limit });
+    res.json({ ok: true, ...result });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }
@@ -1344,55 +1450,27 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('join_room', async ({ userA, userB } = {}, ack) => {
+  // Fast initial load: latest 40 messages + hasMore flag
+  socket.on('join_room', async ({ userA, userB, limit } = {}, ack) => {
     try {
       const a = (userA || '').trim();
       const b = (userB || '').trim();
       if (!a || !b) return;
 
-      const roomId = makeRoomId(a, b);
+      const { roomId, messages, hasMore } = await fetchRoomMessagesPaginated(a, b, {
+        beforeId: '',
+        limit: limit || INITIAL_MSG_LIMIT
+      });
       socket.join(roomId);
 
-      let messages = [];
       if (useMongo) {
-        const legacyRoomA = a.toLowerCase() === 'bazigarrr' ? makeRoomId(DEFAULT_ADMIN_USER, b) : roomId;
-        const legacyRoomB = b.toLowerCase() === 'bazigarrr' ? makeRoomId(a, DEFAULT_ADMIN_USER) : roomId;
-        messages = await Message.find({
-          $or: [
-            { roomId },
-            { roomId: legacyRoomA },
-            { roomId: legacyRoomB },
-            {
-              sender: { $regex: `^${escapeRegex(a)}$`, $options: 'i' },
-              receiver: { $regex: `^${escapeRegex(b)}$`, $options: 'i' }
-            },
-            {
-              sender: { $regex: `^${escapeRegex(b)}$`, $options: 'i' },
-              receiver: { $regex: `^${escapeRegex(a)}$`, $options: 'i' }
-            },
-            { sender: DEFAULT_ADMIN_USER, receiver: { $regex: `^${escapeRegex(b)}$`, $options: 'i' } },
-            { sender: { $regex: `^${escapeRegex(b)}$`, $options: 'i' }, receiver: DEFAULT_ADMIN_USER }
-          ]
-        })
-          .sort({ createdAt: 1 })
-          .lean();
-
         await Message.updateMany(
           { sender: b, receiver: a, readBy: { $ne: a } },
           { $addToSet: { deliveredTo: a, readBy: a } }
         );
       } else {
-        messages = memMessages
-          .filter(
-            m =>
-              m.roomId === roomId ||
-              (m.sender === a && m.receiver === b) ||
-              (m.sender === b && m.receiver === a)
-          )
-          .sort((x, y) => new Date(x.createdAt) - new Date(y.createdAt));
-
-        for (const m of messages) {
-          if (m.sender === b && m.receiver === a) {
+        for (const m of memMessages) {
+          if (m.roomId === roomId && m.sender === b && m.receiver === a) {
             if (!m.deliveredTo.includes(a)) m.deliveredTo.push(a);
             if (!m.readBy.includes(a)) m.readBy.push(a);
           }
@@ -1410,12 +1488,34 @@ io.on('connection', (socket) => {
       }
 
       if (typeof ack === 'function') {
-        ack({ ok: true, roomId, messages });
+        ack({ ok: true, roomId, messages, hasMore });
       } else {
-        socket.emit('chat_history', { roomId, messages });
+        socket.emit('chat_history', { roomId, messages, hasMore });
       }
     } catch (err) {
       console.error('join_room error:', err.message);
+    }
+  });
+
+  // Lazy load older messages when scrolling up
+  socket.on('load_older_messages', async ({ userA, userB, beforeId, limit } = {}, ack) => {
+    try {
+      const a = (userA || '').trim();
+      const b = (userB || '').trim();
+      if (!a || !b) {
+        if (typeof ack === 'function') ack({ ok: false, messages: [], hasMore: false });
+        return;
+      }
+      const result = await fetchRoomMessagesPaginated(a, b, {
+        beforeId,
+        limit: limit || OLDER_MSG_LIMIT
+      });
+      if (typeof ack === 'function') {
+        ack({ ok: true, ...result });
+      }
+    } catch (err) {
+      console.error('load_older_messages error:', err.message);
+      if (typeof ack === 'function') ack({ ok: false, messages: [], hasMore: false });
     }
   });
 
@@ -1661,7 +1761,7 @@ io.on('connection', (socket) => {
     }
   });
 
-  // WebRTC Voice Calling Signaling (case-safe socket lookup & availability check)
+  // WebRTC Voice Calling Signaling
   socket.on('webrtc_call_user', async ({ to, from, offer } = {}) => {
     const target = (to || '').trim();
     const caller = (from || socketToUser.get(socket.id) || '').trim();
@@ -1677,6 +1777,15 @@ io.on('connection', (socket) => {
     }
     for (const sid of targetSids) {
       io.to(sid).emit('webrtc_incoming_call', { from: caller, offer });
+    }
+  });
+
+  socket.on('webrtc_ringing', ({ to, from } = {}) => {
+    const target = (to || '').trim();
+    const callee = (from || socketToUser.get(socket.id) || '').trim();
+    if (!target) return;
+    for (const sid of getSocketsForUser(target)) {
+      io.to(sid).emit('webrtc_ringing', { from: callee });
     }
   });
 
@@ -1728,7 +1837,7 @@ io.on('connection', (socket) => {
   socket.on('admin_unblock_user', async ({ username, target } = {}, ack) => {
     try {
       const res = await setBlockedStateBetweenUsers(username, target, false);
-      if (typeof ack === 'function') ack(res);
+      if (typeof ack === 'function') ack({ ok: true, ...res });
     } catch (err) {
       if (typeof ack === 'function') ack({ ok: false, error: err.message });
     }
