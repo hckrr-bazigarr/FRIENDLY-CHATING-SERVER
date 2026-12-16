@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "906911820084",
+    "project_id": "friendly-chat-bazi",
+    "storage_bucket": "friendly-chat-bazi.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:906911820084:android:4f17b92c751292f3709d61",
+        "android_client_info": {
+          "package_name": "com.bazigarr.friendlychat"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCkPRDiv74qQlSSrv6Nhg2DwNrsq1HcYr0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
