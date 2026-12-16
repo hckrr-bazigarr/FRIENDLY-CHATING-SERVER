@@ -1,6 +1,6 @@
-const CACHE_NAME = 'friendly-chat-sw-v2';
+const CACHE_NAME = 'friendly-chat-sw-v3';
 
-self.addEventListener('install', (event) => {
+self.addEventListener('install', () => {
   self.skipWaiting();
 });
 
@@ -45,12 +45,12 @@ self.addEventListener('push', (event) => {
   const displaySender = rawSender || 'User';
   const bodyText = String(payload.body || 'New message received');
 
-  const notificationTitle =
-    payload.title && String(payload.title).trim() && String(payload.title).trim() !== '💬 Friendly Chat'
-      ? String(payload.title).trim()
-      : rawSender
-        ? `💬 ${displaySender}`
-        : '💬 Friendly Chat';
+  const customTitle = payload.title ? String(payload.title).trim() : '';
+  const notificationTitle = customTitle
+    ? customTitle
+    : rawSender
+      ? `💬 ${displaySender}`
+      : '💬 Friendly Chat';
 
   const options = {
     body: bodyText,
