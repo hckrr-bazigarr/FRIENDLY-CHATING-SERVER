@@ -1,0 +1,2201 @@
+const express = require('express');
+const http = require('http');
+const { Server } = require('socket.io');
+const mongoose = require('mongoose');
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server, {
+  maxHttpBufferSize: 15 * 1024 * 1024,
+  cors: { origin: '*', methods: ['GET', 'POST'] }
+});
+
+const PORT = process.env.PORT || 3000;
+const MONGO_URI = process.env.MONGO_URI || process.env.MONGODB_URI || '';
+
+const DEFAULT_ADMIN_USER = process.env.AUTH_USERNAME || 'BaziGarr';
+const DEFAULT_ADMIN_PASS = process.env.AUTH_PASSWORD || 'Root@hckrr@';
+const ADMIN_TOKEN_SECRET = process.env.ADMIN_TOKEN_SECRET || crypto.randomBytes(24).toString('hex');
+
+// GitHub configuration for pushing .mp3 recordings into recording/ folder
+const GITHUB_TOKEN = (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '').trim();
+const GITHUB_REPO = (process.env.GITHUB_REPO || process.env.GH_REPO || '').trim();
+const GITHUB_BRANCH = (process.env.GITHUB_BRANCH || process.env.GH_BRANCH || 'main').trim();
+const GITHUB_RECORDINGS_DIR = 'recording';
+
+const LOCAL_RECORDINGS_DIR = path.join(__dirname, 'recording');
+
+// ==================== FIREBASE ADMIN SDK (NATIVE FCM PUSH) ====================
+let firebaseAdmin = null;
+try {
+  firebaseAdmin = require('firebase-admin');
+} catch (err) {
+  console.warn('firebase-admin package not installed; native FCM push unavailable:', err.message);
+  firebaseAdmin = null;
+}
+
+let firebaseAdminInitialized = false;
+let firebaseAdminInitAttempted = false;
+let firebaseLastInitError = '';
+
+function extractFirebaseServiceAccountFromEnv() {
+  const candidateKeys = [
+    'FIREBASE_SERVICE_ACCOUNT_JSON',
+    'FIREBASE_CREDENTIALS_JSON',
+    'GOOGLE_APPLICATION_CREDENTIALS_JSON',
+    'FIREBASE_SERVICE_ACCOUNT',
+    'FIREBASE_KEY_JSON'
+  ];
+
+  for (const key of candidateKeys) {
+    const raw = process.env[key];
+    if (raw && String(raw).trim()) {
+      const parsed = JSON.parse(String(raw).trim());
+      if (parsed && typeof parsed.private_key === 'string') {
+        parsed.private_key = parsed.private_key.replace(/\\n/g, '\n');
+      }
+      return parsed;
+    }
+  }
+
+  // Fallback: detect any env var whose value parses to a Firebase service account object
+  for (const [envName, envVal] of Object.entries(process.env)) {
+    if (!envVal || typeof envVal !== 'string') continue;
+    const trimmed = envVal.trim();
+    if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) continue;
+    try {
+      const obj = JSON.parse(trimmed);
+      if (obj && obj.private_key && obj.client_email && obj.project_id) {
+        obj.private_key = String(obj.private_key).replace(/\\n/g, '\n');
+        console.log(`Detected Firebase service account JSON in env var: ${envName}`);
+        return obj;
+      }
+    } catch (_) {}
+  }
+
+  if (
+    process.env.FIREBASE_PROJECT_ID &&
+    process.env.FIREBASE_CLIENT_EMAIL &&
+    process.env.FIREBASE_PRIVATE_KEY
+  ) {
+    return {
+      projectId: String(process.env.FIREBASE_PROJECT_ID).trim(),
+      clientEmail: String(process.env.FIREBASE_CLIENT_EMAIL).trim(),
+      privateKey: String(process.env.FIREBASE_PRIVATE_KEY).replace(/\\n/g, '\n')
+    };
+  }
+
+  return null;
+}
+
+function getFirebaseMessagingInstance() {
+  if (!firebaseAdmin) return null;
+  if (firebaseAdminInitialized && firebaseAdmin.apps.length > 0) {
+    return firebaseAdmin.messaging();
+  }
+  if (firebaseAdminInitAttempted && firebaseAdmin.apps.length === 0) {
+    return null;
+  }
+
+  firebaseAdminInitAttempted = true;
+  try {
+    const serviceAccount = extractFirebaseServiceAccountFromEnv();
+    if (!serviceAccount) {
+      firebaseLastInitError = 'Firebase service account env var not found';
+      console.warn(firebaseLastInitError);
+      return null;
+    }
+    if (!firebaseAdmin.apps.length) {
+      firebaseAdmin.initializeApp({
+        credential: firebaseAdmin.credential.cert(serviceAccount)
+      });
+    }
+    firebaseAdminInitialized = true;
+    firebaseLastInitError = '';
+    console.log('Firebase Admin SDK initialized successfully for native FCM push');
+    return firebaseAdmin.messaging();
+  } catch (err) {
+    firebaseLastInitError = err.message;
+    console.error('Firebase Admin SDK init failed:', err.message);
+    return null;
+  }
+}
+
+// ==================== REAL-TIME WEB PUSH NOTIFICATION ENGINE ====================
+let webpush = null;
+try {
+  webpush = require('web-push');
+} catch (_) {
+  webpush = null;
+}
+
+const pushSubscriptionsByUser = new Map(); // usernameLower -> Map(endpoint -> subscriptionObj)
+const memNativeFcmTokens = new Map(); // token -> { usernameLower, username, platform, updatedAt }
+
+let vapidKeysConfig = {
+  publicKey: (process.env.VAPID_PUBLIC_KEY || '').trim(),
+  privateKey: (process.env.VAPID_PRIVATE_KEY || '').trim()
+};
+
+function generateFallbackVapidKeys() {
+  try {
+    if (webpush && typeof webpush.generateVAPIDKeys === 'function') {
+      return webpush.generateVAPIDKeys();
+    }
+    const ecdh = crypto.createECDH('prime256v1');
+    ecdh.generateKeys();
+    const pubB64 = ecdh.getPublicKey(null, 'uncompressed').toString('base64url');
+    const privB64 = ecdh.getPrivateKey(null, 'uncompressed').toString('base64url');
+    return { publicKey: pubB64, privateKey: privB64 };
+  } catch (_) {
+    return { publicKey: '', privateKey: '' };
+  }
+}
+
+if (!vapidKeysConfig.publicKey || !vapidKeysConfig.privateKey) {
+  const generated = generateFallbackVapidKeys();
+  if (!vapidKeysConfig.publicKey) vapidKeysConfig.publicKey = generated.publicKey;
+  if (!vapidKeysConfig.privateKey) vapidKeysConfig.privateKey = generated.privateKey;
+}
+
+if (webpush && vapidKeysConfig.publicKey && vapidKeysConfig.privateKey) {
+  try {
+    webpush.setVapidDetails(
+      process.env.VAPID_SUBJECT || 'mailto:admin@friendlychat.local',
+      vapidKeysConfig.publicKey,
+      vapidKeysConfig.privateKey
+    );
+  } catch (err) {
+    console.error('VAPID configuration error:', err.message);
+  }
+}
+
+function savePushSubscription(username, subscription) {
+  const uKey = normalizeUserKey(username);
+  if (!uKey || !subscription || !subscription.endpoint) return false;
+  if (!pushSubscriptionsByUser.has(uKey)) {
+    pushSubscriptionsByUser.set(uKey, new Map());
+  }
+  pushSubscriptionsByUser.get(uKey).set(subscription.endpoint, subscription);
+  return true;
+}
+
+async function sendWebPushToUser(targetUsername, payloadObj) {
+  const tKey = normalizeUserKey(targetUsername);
+  if (!tKey) return;
+  const userSubs = pushSubscriptionsByUser.get(tKey);
+  if (!userSubs || userSubs.size === 0) return;
+
+  const payloadStr = JSON.stringify(payloadObj);
+  for (const [endpoint, subObj] of Array.from(userSubs.entries())) {
+    try {
+      if (webpush) {
+        await webpush.sendNotification(subObj, payloadStr, { TTL: 60 });
+      }
+    } catch (err) {
+      if (err && (err.statusCode === 404 || err.statusCode === 410)) {
+        userSubs.delete(endpoint);
+      }
+    }
+  }
+}
+
+app.get('/api/push/public-key', (req, res) => {
+  return res.json({
+    ok: true,
+    publicKey: vapidKeysConfig.publicKey || ''
+  });
+});
+
+app.get('/api/push/status', (req, res) => {
+  const messaging = getFirebaseMessagingInstance();
+  return res.json({
+    ok: true,
+    firebaseAdminPackage: Boolean(firebaseAdmin),
+    firebaseInitialized: Boolean(messaging),
+    firebaseError: firebaseLastInitError || '',
+    cachedTokensCount: memNativeFcmTokens.size
+  });
+});
+
+app.post('/api/push/subscribe', (req, res) => {
+  try {
+    const username = ((req.body && req.body.username) || '').trim();
+    const subscription = req.body && req.body.subscription;
+    if (!username || !subscription || !subscription.endpoint) {
+      return res.status(400).json({ ok: false, error: 'username and valid subscription required' });
+    }
+    savePushSubscription(username, subscription);
+    return res.json({ ok: true, subscribed: true });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+if (!fs.existsSync(LOCAL_RECORDINGS_DIR)) {
+  fs.mkdirSync(LOCAL_RECORDINGS_DIR, { recursive: true });
+}
+
+const INITIAL_MSG_LIMIT = 40;
+const OLDER_MSG_LIMIT = 40;
+
+app.use(express.json({ limit: '35mb' }));
+app.get('/sw.js', (req, res) => {
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.setHeader('Service-Worker-Allowed', '/');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.sendFile(path.join(__dirname, 'sw.js'));
+});
+
+app.use(express.static(__dirname));
+
+function escapeRegex(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function makeRoomId(userA, userB) {
+  return [String(userA).trim(), String(userB).trim()]
+    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+    .join('__');
+}
+
+function sanitizePublicUser(u) {
+  return {
+    username: u.username,
+    dp: u.dp || '',
+    bio: u.bio || '',
+    socialLink: u.socialLink || '',
+    hiddenFromChatList: Boolean(u.hiddenFromChatList),
+    blockedUsers: Array.isArray(u.blockedUsers)
+      ? u.blockedUsers.map(x => String(x).trim().toLowerCase()).filter(Boolean)
+      : [],
+    online: Boolean(u.online),
+    lastSeen: u.lastSeen || u.updatedAt || new Date()
+  };
+}
+
+let useMongo = false;
+
+function normalizeUserKey(name) {
+  return String(name || '').trim().toLowerCase();
+}
+
+function sanitizeFileToken(val, fallback = 'user') {
+  const cleaned = String(val || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return cleaned || fallback;
+}
+
+function formatDateTimeForFilename(dateObj = new Date()) {
+  const ist = new Date(dateObj.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+  const pad = (n) => String(n).padStart(2, '0');
+  const yyyy = ist.getFullYear();
+  const mm = pad(ist.getMonth() + 1);
+  const dd = pad(ist.getDate());
+  const hh = pad(ist.getHours());
+  const min = pad(ist.getMinutes());
+  const ss = pad(ist.getSeconds());
+  return `${yyyy}-${mm}-${dd}_${hh}-${min}-${ss}`;
+}
+
+async function pushMp3ToGitHubRecordingFolder(fileName, mp3Buffer) {
+  const safeName = path.basename(fileName);
+  const repoPath = `${GITHUB_RECORDINGS_DIR}/${safeName}`;
+
+  if (!GITHUB_TOKEN || !GITHUB_REPO) {
+    return {
+      pushed: false,
+      reason: 'GITHUB_TOKEN or GITHUB_REPO env variable not configured; saved locally in recording/'
+    };
+  }
+
+  const [owner, repo] = GITHUB_REPO.split('/').map(s => s.trim());
+  if (!owner || !repo) {
+    return {
+      pushed: false,
+      reason: 'GITHUB_REPO must be in "owner/repo" format'
+    };
+  }
+
+  const apiUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodeURIComponent(GITHUB_RECORDINGS_DIR)}/${encodeURIComponent(safeName)}`;
+  const headers = {
+    'Authorization': `Bearer ${GITHUB_TOKEN}`,
+    'Accept': 'application/vnd.github+json',
+    'Content-Type': 'application/json',
+    'User-Agent': 'FriendlyChatServer-Recorder'
+  };
+
+  let existingSha = '';
+  try {
+    const checkResp = await fetch(`${apiUrl}?ref=${encodeURIComponent(GITHUB_BRANCH)}`, { headers });
+    if (checkResp.ok) {
+      const existingData = await checkResp.json();
+      if (existingData && existingData.sha) {
+        existingSha = existingData.sha;
+      }
+    }
+  } catch (_) {}
+
+  const bodyPayload = {
+    message: `Add call recording ${safeName}`,
+    content: mp3Buffer.toString('base64'),
+    branch: GITHUB_BRANCH
+  };
+  if (existingSha) {
+    bodyPayload.sha = existingSha;
+  }
+
+  const putResp = await fetch(apiUrl, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify(bodyPayload)
+  });
+
+  if (!putResp.ok) {
+    const errText = await putResp.text();
+    throw new Error(`GitHub upload failed (${putResp.status}): ${errText}`);
+  }
+
+  const ghJson = await putResp.json();
+  return {
+    pushed: true,
+    repoPath,
+    htmlUrl: (ghJson && ghJson.content && ghJson.content.html_url) || '',
+    downloadUrl: (ghJson && ghJson.content && ghJson.content.download_url) || ''
+  };
+}
+
+async function fetchRecordingsFromGitHub() {
+  if (!GITHUB_TOKEN || !GITHUB_REPO) return null;
+  const [owner, repo] = GITHUB_REPO.split('/').map(s => s.trim());
+  if (!owner || !repo) return null;
+
+  const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodeURIComponent(GITHUB_RECORDINGS_DIR)}?ref=${encodeURIComponent(GITHUB_BRANCH)}`;
+  const resp = await fetch(url, {
+    headers: {
+      'Authorization': `Bearer ${GITHUB_TOKEN}`,
+      'Accept': 'application/vnd.github+json',
+      'User-Agent': 'FriendlyChatServer-Recorder'
+    }
+  });
+
+  if (resp.status === 404) {
+    return [];
+  }
+  if (!resp.ok) {
+    throw new Error(`GitHub list error (${resp.status})`);
+  }
+
+  const items = await resp.json();
+  if (!Array.isArray(items)) return [];
+
+  return items
+    .filter(item => item && item.type === 'file' && item.name.toLowerCase().endsWith('.mp3'))
+    .map(item => ({
+      filename: item.name,
+      size: item.size || 0,
+      source: 'github',
+      githubUrl: item.html_url || '',
+      downloadUrl: item.download_url || '',
+      streamPath: `/api/admin/recordings/file/${encodeURIComponent(item.name)}`
+    }))
+    .sort((a, b) => b.filename.localeCompare(a.filename));
+}
+
+function listLocalRecordings() {
+  if (!fs.existsSync(LOCAL_RECORDINGS_DIR)) return [];
+  const entries = fs.readdirSync(LOCAL_RECORDINGS_DIR, { withFileTypes: true });
+  return entries
+    .filter(e => e.isFile() && e.name.toLowerCase().endsWith('.mp3'))
+    .map(e => {
+      const fullPath = path.join(LOCAL_RECORDINGS_DIR, e.name);
+      let stat = null;
+      try { stat = fs.statSync(fullPath); } catch (_) {}
+      return {
+        filename: e.name,
+        size: stat ? stat.size : 0,
+        createdAt: stat ? stat.mtime : null,
+        source: 'local',
+        githubUrl: '',
+        downloadUrl: '',
+        streamPath: `/api/admin/recordings/file/${encodeURIComponent(e.name)}`
+      };
+    })
+    .sort((a, b) => b.filename.localeCompare(a.filename));
+}
+
+async function getUserBlockedArray(username) {
+  const key = normalizeUserKey(username);
+  if (!key) return [];
+  if (useMongo && User) {
+    try {
+      const doc = await User.findOne({ username: new RegExp(`^${escapeRegex(key)}$`, 'i') }).lean();
+      if (doc && Array.isArray(doc.blockedUsers)) {
+        return [...new Set(doc.blockedUsers.map(normalizeUserKey).filter(Boolean))];
+      }
+    } catch (_) {}
+  }
+  for (const [k, u] of memUsers.entries()) {
+    if (k.toLowerCase() === key || normalizeUserKey(u.username) === key) {
+      return [...new Set((u.blockedUsers || []).map(normalizeUserKey).filter(Boolean))];
+    }
+  }
+  return [];
+}
+
+async function getBlockedByList(targetUsername) {
+  const targetLower = normalizeUserKey(targetUsername);
+  if (!targetLower) return [];
+  const allRaw = await getAllUsers({ includeHidden: true });
+  const blockedByList = [];
+  for (const candidateUser of allRaw) {
+    const cKey = normalizeUserKey(candidateUser.username);
+    if (!cKey || cKey === targetLower) continue;
+    const cBlocked = await getUserBlockedArray(cKey);
+    if (cBlocked.includes(targetLower)) blockedByList.push(cKey);
+  }
+  return blockedByList;
+}
+
+async function emitBlockSyncToUser(username) {
+  const key = normalizeUserKey(username);
+  if (!key) return;
+  const blockedUsers = await getUserBlockedArray(key);
+  const blockedByUsers = await getBlockedByList(key);
+  for (const sid of getSocketsForUser(key)) {
+    io.to(sid).emit('block_state_sync', { blockedUsers, blockedByUsers });
+  }
+}
+
+async function setBlockedStateBetweenUsers(blockerName, targetName, shouldBlock) {
+  const blockerKey = normalizeUserKey(blockerName);
+  const targetKey = normalizeUserKey(targetName);
+  if (!blockerKey || !targetKey || blockerKey === targetKey) {
+    return { ok: false, error: 'Invalid blocker or target' };
+  }
+
+  const currentList = await getUserBlockedArray(blockerKey);
+  const set = new Set(currentList);
+  if (shouldBlock) set.add(targetKey);
+  else set.delete(targetKey);
+  const nextList = [...set];
+
+  for (const [k, u] of memUsers.entries()) {
+    if (k.toLowerCase() === blockerKey || normalizeUserKey(u.username) === blockerKey) {
+      u.blockedUsers = nextList;
+      memUsers.set(k, u);
+    }
+  }
+
+  if (useMongo && User) {
+    try {
+      const op = shouldBlock
+        ? { $addToSet: { blockedUsers: targetKey } }
+        : { $pull: { blockedUsers: targetKey } };
+      await User.updateMany(
+        { username: new RegExp(`^${escapeRegex(blockerKey)}$`, 'i') },
+        op
+      );
+    } catch (_) {}
+  }
+
+  const payload = {
+    blocker: blockerKey,
+    target: targetKey,
+    blocked: Boolean(shouldBlock)
+  };
+
+  for (const [uname, sockSet] of userSockets.entries()) {
+    const uKey = normalizeUserKey(uname);
+    if (uKey === blockerKey || uKey === targetKey) {
+      for (const sid of sockSet) {
+        io.to(sid).emit('user_block_updated', payload);
+      }
+    }
+  }
+
+  await emitPersonalizedUsersLists();
+  return { ok: true, blockedUsers: nextList };
+}
+
+async function isEitherBlocked(userA, userB) {
+  const aKey = normalizeUserKey(userA);
+  const bKey = normalizeUserKey(userB);
+  if (!aKey || !bKey) return false;
+  const aBlocked = await getUserBlockedArray(aKey);
+  if (aBlocked.includes(bKey)) return true;
+  const bBlocked = await getUserBlockedArray(bKey);
+  if (bBlocked.includes(aKey)) return true;
+  return false;
+}
+
+const memUsers = new Map();
+const memMessages = [];
+const memPermanentlyDeletedUsers = new Set();
+const memHiddenUsers = new Set();
+const socketToUser = new Map();
+const userSockets = new Map();
+
+let User = null;
+let Message = null;
+let DeletedAccount = null;
+let FcmDeviceToken = null;
+
+function createTokenForUser(username) {
+  const exp = Date.now() + 24 * 60 * 60 * 1000;
+  const payload = Buffer.from(JSON.stringify({ u: username, exp })).toString('base64url');
+  const sig = crypto.createHmac('sha256', ADMIN_TOKEN_SECRET).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifyAdminToken(token) {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  const expectedSig = crypto.createHmac('sha256', ADMIN_TOKEN_SECRET).update(payload).digest('base64url');
+  if (sig.length !== expectedSig.length) return null;
+  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))) return null;
+  try {
+    const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    if (!data || !data.u || !data.exp || Date.now() > data.exp) return null;
+    return data.u;
+  } catch (_) {
+    return null;
+  }
+}
+
+function requireAdminAuth(req, res, next) {
+  const authHeader = req.headers.authorization || '';
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const queryToken = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+  const headerToken = typeof req.headers['x-admin-token'] === 'string' ? req.headers['x-admin-token'].trim() : '';
+  const token = bearerToken || headerToken || queryToken;
+
+  const user = verifyAdminToken(token);
+  if (!user) {
+    return res.status(401).json({ ok: false, error: 'Unauthorized' });
+  }
+  req.adminUser = user;
+  next();
+}
+
+function addUserSocket(username, socketId) {
+  const key = username.toLowerCase();
+  socketToUser.set(socketId, username);
+  if (!userSockets.has(key)) {
+    userSockets.set(key, new Set());
+  }
+  userSockets.get(key).add(socketId);
+}
+
+function removeUserSocket(socketId) {
+  const username = socketToUser.get(socketId);
+  socketToUser.delete(socketId);
+  if (!username) return null;
+  const key = username.toLowerCase();
+  const set = userSockets.get(key);
+  if (set) {
+    set.delete(socketId);
+    if (set.size === 0) {
+      userSockets.delete(key);
+    }
+  }
+  return username;
+}
+
+function getSocketsForUser(username) {
+  if (!username) return [];
+  const key = String(username).trim().toLowerCase();
+  const set = userSockets.get(key);
+  return set ? Array.from(set) : [];
+}
+
+async function isUserPermanentlyDeleted(username) {
+  const clean = (username || '').trim();
+  if (!clean) return false;
+  const lower = clean.toLowerCase();
+  if (memPermanentlyDeletedUsers.has(lower)) return true;
+  if (useMongo && DeletedAccount) {
+    const doc = await DeletedAccount.findOne({ usernameLower: lower }).lean();
+    if (doc) {
+      memPermanentlyDeletedUsers.add(lower);
+      return true;
+    }
+  }
+  return false;
+}
+
+async function markUserPermanentlyDeleted(username) {
+  const clean = (username || '').trim();
+  if (!clean) return;
+  const lower = clean.toLowerCase();
+  memPermanentlyDeletedUsers.add(lower);
+  memHiddenUsers.delete(lower);
+  if (useMongo && DeletedAccount) {
+    await DeletedAccount.updateOne(
+      { usernameLower: lower },
+      { $set: { username: clean, usernameLower: lower, deletedAt: new Date() } },
+      { upsert: true }
+    );
+  }
+}
+
+async function getAllUsers({ includeHidden = true } = {}) {
+  if (useMongo && User) {
+    const docs = await User.find({}).sort({ online: -1, lastSeen: -1, username: 1 }).lean();
+    const filtered = docs.filter(d => !memPermanentlyDeletedUsers.has((d.username || '').toLowerCase()));
+    const mapped = filtered.map(d => ({
+      ...d,
+      hiddenFromChatList: Boolean(d.hiddenFromChatList) || memHiddenUsers.has((d.username || '').toLowerCase())
+    }));
+    if (includeHidden) return mapped;
+    return mapped.filter(u => !u.hiddenFromChatList);
+  }
+  const list = Array.from(memUsers.values())
+    .filter(u => !memPermanentlyDeletedUsers.has((u.username || '').toLowerCase()))
+    .map(u => ({
+      ...u,
+      hiddenFromChatList: Boolean(u.hiddenFromChatList) || memHiddenUsers.has((u.username || '').toLowerCase())
+    }));
+  list.sort((a, b) => {
+    if (Boolean(a.online) !== Boolean(b.online)) return a.online ? -1 : 1;
+    const tA = new Date(a.lastSeen || 0).getTime();
+    const tB = new Date(b.lastSeen || 0).getTime();
+    if (tB !== tA) return tB - tA;
+    return String(a.username).localeCompare(String(b.username));
+  });
+  if (includeHidden) return list;
+  return list.filter(u => !u.hiddenFromChatList);
+}
+
+async function getUnreadCountForPair(senderName, receiverName) {
+  const sLower = normalizeUserKey(senderName);
+  const rLower = normalizeUserKey(receiverName);
+  if (!sLower || !rLower) return 0;
+
+  if (useMongo && Message) {
+    try {
+      const count = await Message.countDocuments({
+        sender: new RegExp(`^${escapeRegex(senderName)}$`, 'i'),
+        receiver: new RegExp(`^${escapeRegex(receiverName)}$`, 'i'),
+        deletedForEveryone: { $ne: true },
+        readBy: { $nin: [rLower, receiverName] }
+      });
+      return Number(count || 0);
+    } catch (_) {}
+  }
+
+  return memMessages.filter(m => {
+    if (!m || m.deletedForEveryone) return false;
+    const mSender = normalizeUserKey(m.sender);
+    const mReceiver = normalizeUserKey(m.receiver);
+    if (mSender !== sLower || mReceiver !== rLower) return false;
+    const readArr = Array.isArray(m.readBy) ? m.readBy.map(normalizeUserKey) : [];
+    return !readArr.includes(rLower);
+  }).length;
+}
+
+async function buildUsersListForViewer(viewerUsername) {
+  const allUsers = await getAllUsers({ includeHidden: true });
+  const vKey = normalizeUserKey(viewerUsername);
+  const viewerBlockedSet = new Set(vKey ? await getUserBlockedArray(vKey) : []);
+
+  const results = [];
+  for (const u of allUsers) {
+    const base = sanitizePublicUser(u);
+    const uKey = normalizeUserKey(base.username);
+    const uBlockedArr = Array.isArray(base.blockedUsers) ? base.blockedUsers.map(normalizeUserKey) : [];
+    const blockedByMe = vKey ? viewerBlockedSet.has(uKey) : false;
+    const blockedByThem = vKey ? uBlockedArr.includes(vKey) : false;
+    const unreadCount = (vKey && uKey && uKey !== vKey && !blockedByMe && !blockedByThem)
+      ? await getUnreadCountForPair(base.username, viewerUsername)
+      : 0;
+
+    if (blockedByThem) {
+      results.push({
+        ...base,
+        dp: '',
+        bio: '',
+        socialLink: '',
+        online: false,
+        lastSeen: '',
+        blockedByMe,
+        blockedByThem: true,
+        unreadCount: 0
+      });
+    } else {
+      results.push({
+        ...base,
+        blockedByMe,
+        blockedByThem: false,
+        unreadCount
+      });
+    }
+  }
+  return results;
+}
+
+async function emitPersonalizedUsersLists() {
+  for (const [sockId, uname] of socketToUser.entries()) {
+    if (!uname) continue;
+    const personalized = await buildUsersListForViewer(uname);
+    io.to(sockId).emit('users_list', personalized);
+  }
+}
+
+async function broadcastUsersList() {
+  await emitPersonalizedUsersLists();
+}
+
+async function upsertUser({ username, dp, bio, socialLink, online }) {
+  const cleanName = (username || '').trim();
+  if (!cleanName) return null;
+
+  if (await isUserPermanentlyDeleted(cleanName)) {
+    return { deleted: true, username: cleanName };
+  }
+
+  const now = new Date();
+  const lower = cleanName.toLowerCase();
+  const hiddenFlag = memHiddenUsers.has(lower);
+
+  if (useMongo && User) {
+    const existing = await User.findOne({ username: new RegExp(`^${escapeRegex(cleanName)}$`, 'i') });
+    const updateFields = {
+      username: existing ? existing.username : cleanName,
+      lastSeen: now
+    };
+    if (dp !== undefined && dp !== '') {
+      updateFields.dp = dp;
+    } else if (!existing) {
+      updateFields.dp = '';
+    }
+    if (bio !== undefined) {
+      updateFields.bio = String(bio).slice(0, 160);
+    } else if (!existing) {
+      updateFields.bio = '';
+    }
+    if (socialLink !== undefined) {
+      updateFields.socialLink = String(socialLink).slice(0, 200);
+    } else if (!existing) {
+      updateFields.socialLink = '';
+    }
+    if (typeof online === 'boolean') {
+      updateFields.online = online;
+    }
+    if (hiddenFlag) {
+      updateFields.hiddenFromChatList = true;
+    }
+
+    const doc = await User.findOneAndUpdate(
+      { username: new RegExp(`^${escapeRegex(cleanName)}$`, 'i') },
+      { $set: updateFields },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    ).lean();
+    return {
+      ...doc,
+      hiddenFromChatList: Boolean(doc.hiddenFromChatList) || hiddenFlag
+    };
+  }
+
+  let existingKey = null;
+  let existing = null;
+  for (const [k, v] of memUsers.entries()) {
+    if (k.toLowerCase() === lower) {
+      existingKey = k;
+      existing = v;
+      break;
+    }
+  }
+
+  const resolvedDp = (dp !== undefined && dp !== '')
+    ? dp
+    : (existing ? (existing.dp || '') : '');
+  const resolvedBio = (bio !== undefined)
+    ? String(bio).slice(0, 160)
+    : (existing ? (existing.bio || '') : '');
+  const resolvedSocial = (socialLink !== undefined)
+    ? String(socialLink).slice(0, 200)
+    : (existing ? (existing.socialLink || '') : '');
+
+  const record = {
+    username: existing ? existing.username : cleanName,
+    dp: resolvedDp,
+    bio: resolvedBio,
+    socialLink: resolvedSocial,
+    blockedUsers: existing && Array.isArray(existing.blockedUsers) ? existing.blockedUsers : [],
+    hiddenFromChatList: existing ? (Boolean(existing.hiddenFromChatList) || hiddenFlag) : hiddenFlag,
+    online: typeof online === 'boolean' ? online : (existing ? Boolean(existing.online) : true),
+    lastSeen: now
+  };
+
+  if (existingKey && existingKey !== record.username) {
+    memUsers.delete(existingKey);
+  }
+  memUsers.set(record.username, record);
+  return record;
+}
+
+async function getRoomMessages(roomId, { limit = INITIAL_MSG_LIMIT, beforeId = '' } = {}) {
+  const safeLimit = Math.max(1, Math.min(100, Number(limit) || INITIAL_MSG_LIMIT));
+
+  if (useMongo && Message) {
+    const query = { roomId };
+    if (beforeId && mongoose.Types.ObjectId.isValid(beforeId)) {
+      query._id = { $lt: new mongoose.Types.ObjectId(beforeId) };
+    }
+    const docsDesc = await Message.find(query)
+      .sort({ _id: -1 })
+      .limit(safeLimit + 1)
+      .lean();
+
+    const hasMore = docsDesc.length > safeLimit;
+    const slicedDesc = hasMore ? docsDesc.slice(0, safeLimit) : docsDesc;
+    const orderedAsc = slicedDesc.reverse().map(m => ({
+      ...m,
+      id: m._id.toString()
+    }));
+    return { messages: orderedAsc, hasMore };
+  }
+
+  const matching = memMessages.filter(m => m.roomId === roomId);
+  let filtered = matching;
+  if (beforeId) {
+    const idx = matching.findIndex(m => String(m.id) === String(beforeId));
+    filtered = idx > 0 ? matching.slice(0, idx) : [];
+  }
+  const hasMore = filtered.length > safeLimit;
+  const sliced = hasMore ? filtered.slice(filtered.length - safeLimit) : filtered;
+  return { messages: sliced, hasMore };
+}
+
+async function markMessagesDeliveredForUser(recipientUsername) {
+  const cleanRecipient = (recipientUsername || '').trim();
+  if (!cleanRecipient) return;
+  const rLower = cleanRecipient.toLowerCase();
+
+  if (useMongo && Message) {
+    const undelivered = await Message.find({
+      receiver: new RegExp(`^${escapeRegex(cleanRecipient)}$`, 'i'),
+      deliveryStatus: 'sent'
+    }).lean();
+
+    if (undelivered.length > 0) {
+      const ids = undelivered.map(d => d._id);
+      await Message.updateMany(
+        { _id: { $in: ids } },
+        {
+          $set: { deliveryStatus: 'delivered' },
+          $addToSet: { deliveredTo: rLower }
+        }
+      );
+
+      for (const m of undelivered) {
+        const senderSockets = getSocketsForUser(m.sender);
+        for (const sid of senderSockets) {
+          io.to(sid).emit('message_delivered', {
+            roomId: m.roomId,
+            messageId: m._id.toString(),
+            clientTempId: m.clientTempId || '',
+            deliveredTo: cleanRecipient
+          });
+        }
+      }
+    }
+    return;
+  }
+
+  for (const m of memMessages) {
+    if ((m.receiver || '').toLowerCase() === rLower && m.deliveryStatus === 'sent') {
+      m.deliveryStatus = 'delivered';
+      if (!Array.isArray(m.deliveredTo)) m.deliveredTo = [];
+      if (!m.deliveredTo.includes(rLower)) m.deliveredTo.push(rLower);
+
+      const senderSockets = getSocketsForUser(m.sender);
+      for (const sid of senderSockets) {
+        io.to(sid).emit('message_delivered', {
+          roomId: m.roomId,
+          messageId: m.id,
+          clientTempId: m.clientTempId || '',
+          deliveredTo: cleanRecipient
+        });
+      }
+    }
+  }
+}
+
+async function markMessagesReadInRoom({ roomId, readerUsername, senderUsername }) {
+  const cleanReader = (readerUsername || '').trim();
+  if (!cleanReader) return;
+  const rLower = cleanReader.toLowerCase();
+  const sLower = (senderUsername || '').trim().toLowerCase();
+
+  if (useMongo && Message) {
+    const filter = {
+      receiver: new RegExp(`^${escapeRegex(cleanReader)}$`, 'i'),
+      deliveryStatus: { $ne: 'read' }
+    };
+    if (roomId) filter.roomId = roomId;
+    if (sLower) filter.sender = new RegExp(`^${escapeRegex(senderUsername)}$`, 'i');
+
+    const unreadDocs = await Message.find(filter).lean();
+    if (unreadDocs.length > 0) {
+      const ids = unreadDocs.map(d => d._id);
+      await Message.updateMany(
+        { _id: { $in: ids } },
+        {
+          $set: { deliveryStatus: 'read' },
+          $addToSet: { deliveredTo: rLower, readBy: rLower }
+        }
+      );
+
+      const notifiedSenders = new Set();
+      for (const m of unreadDocs) {
+        const key = `${m.roomId}::${(m.sender || '').toLowerCase()}`;
+        if (notifiedSenders.has(key)) continue;
+        notifiedSenders.add(key);
+
+        const senderSockets = getSocketsForUser(m.sender);
+        for (const sid of senderSockets) {
+          io.to(sid).emit('message_read', {
+            roomId: m.roomId,
+            readBy: cleanReader
+          });
+        }
+      }
+    }
+    return;
+  }
+
+  const notifiedSenders = new Set();
+  for (const m of memMessages) {
+    const matchReceiver = (m.receiver || '').toLowerCase() === rLower;
+    const matchRoom = !roomId || m.roomId === roomId;
+    const matchSender = !sLower || (m.sender || '').toLowerCase() === sLower;
+    if (matchReceiver && matchRoom && matchSender && m.deliveryStatus !== 'read') {
+      m.deliveryStatus = 'read';
+      if (!Array.isArray(m.deliveredTo)) m.deliveredTo = [];
+      if (!Array.isArray(m.readBy)) m.readBy = [];
+      if (!m.deliveredTo.includes(rLower)) m.deliveredTo.push(rLower);
+      if (!m.readBy.includes(rLower)) m.readBy.push(rLower);
+
+      const key = `${m.roomId}::${(m.sender || '').toLowerCase()}`;
+      if (!notifiedSenders.has(key)) {
+        notifiedSenders.add(key);
+        const senderSockets = getSocketsForUser(m.sender);
+        for (const sid of senderSockets) {
+          io.to(sid).emit('message_read', {
+            roomId: m.roomId,
+            readBy: cleanReader
+          });
+        }
+      }
+    }
+  }
+}
+
+async function saveNativeFcmTokenForUser(username, token, platform = 'android') {
+  const cleanUser = (username || '').trim();
+  const cleanToken = (token || '').trim();
+  if (!cleanUser || !cleanToken) return false;
+  const uLower = cleanUser.toLowerCase();
+  const cleanPlatform = String(platform || 'android').trim().toLowerCase() || 'android';
+
+  memNativeFcmTokens.set(cleanToken, {
+    token: cleanToken,
+    username: cleanUser,
+    usernameLower: uLower,
+    platform: cleanPlatform,
+    updatedAt: new Date()
+  });
+
+  if (useMongo && FcmDeviceToken) {
+    try {
+      await FcmDeviceToken.findOneAndUpdate(
+        { token: cleanToken },
+        {
+          $set: {
+            token: cleanToken,
+            username: cleanUser,
+            usernameLower: uLower,
+            platform: cleanPlatform,
+            updatedAt: new Date()
+          }
+        },
+        { upsert: true, new: true }
+      );
+    } catch (err) {
+      console.error('Failed to persist FCM device token:', err.message);
+    }
+  }
+  return true;
+}
+
+async function removeNativeFcmToken(token) {
+  const cleanToken = (token || '').trim();
+  if (!cleanToken) return;
+  memNativeFcmTokens.delete(cleanToken);
+  if (useMongo && FcmDeviceToken) {
+    try {
+      await FcmDeviceToken.deleteOne({ token: cleanToken });
+    } catch (_) {}
+  }
+}
+
+async function getNativeFcmTokensForUser(targetUsername) {
+  const tLower = normalizeUserKey(targetUsername);
+  if (!tLower) return [];
+  const tokenSet = new Set();
+
+  for (const [tok, entry] of memNativeFcmTokens.entries()) {
+    if (entry && entry.usernameLower === tLower && tok) {
+      tokenSet.add(tok);
+    }
+  }
+
+  if (useMongo && FcmDeviceToken) {
+    try {
+      const docs = await FcmDeviceToken.find({ usernameLower: tLower }).lean();
+      for (const d of docs) {
+        if (d && d.token) tokenSet.add(String(d.token).trim());
+      }
+    } catch (_) {}
+  }
+
+  return Array.from(tokenSet);
+}
+
+async function sendNativeFcmPushToUser(targetUsername, { sender, title, body, messageId = '' }) {
+  const tokens = await getNativeFcmTokensForUser(targetUsername);
+  if (!tokens.length) return;
+
+  const messaging = getFirebaseMessagingInstance();
+  if (!messaging) return;
+
+  const notifTitle = String(title || `💬 ${sender || 'Friendly Chat'}`).slice(0, 120);
+  const notifBody = String(body || 'New message').slice(0, 300);
+  const senderStr = String(sender || '').slice(0, 120);
+  const receiverStr = String(targetUsername || '').slice(0, 120);
+  const msgIdStr = String(messageId || '').slice(0, 120);
+
+  for (const token of tokens) {
+    try {
+      await messaging.send({
+        token,
+        notification: {
+          title: notifTitle,
+          body: notifBody
+        },
+        data: {
+          sender: senderStr,
+          receiver: receiverStr,
+          messageId: msgIdStr,
+          title: notifTitle,
+          body: notifBody,
+          url: '/'
+        },
+        android: {
+          priority: 'high',
+          notification: {
+            channelId: 'chat_alerts',
+            sound: 'default',
+            defaultSound: true,
+            visibility: 'public'
+          }
+        }
+      });
+    } catch (err) {
+      const code = (err && (err.code || (err.errorInfo && err.errorInfo.code))) || '';
+      if (
+        code === 'messaging/registration-token-not-registered' ||
+        code === 'messaging/invalid-registration-token'
+      ) {
+        await removeNativeFcmToken(token);
+      } else {
+        console.error('Native FCM send error:', code || err.message);
+      }
+    }
+  }
+}
+
+app.post('/api/push/native-token', async (req, res) => {
+  try {
+    const username = ((req.body && req.body.username) || '').trim();
+    const token = ((req.body && req.body.token) || '').trim();
+    const platform = ((req.body && req.body.platform) || 'android').trim();
+    if (!username || !token) {
+      return res.status(400).json({ ok: false, error: 'username and token are required' });
+    }
+    await saveNativeFcmTokenForUser(username, token, platform);
+    return res.json({ ok: true, registered: true });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/push/native-token/remove', async (req, res) => {
+  try {
+    const token = ((req.body && req.body.token) || '').trim();
+    if (!token) {
+      return res.status(400).json({ ok: false, error: 'token is required' });
+    }
+    await removeNativeFcmToken(token);
+    return res.json({ ok: true, removed: true });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+async function dispatchRealtimeNotificationToUser(targetUsername, { sender, body, messageId = '' }) {
+  const tKey = normalizeUserKey(targetUsername);
+  if (!tKey) return;
+
+  const payload = {
+    sender,
+    title: `💬 ${sender}`,
+    body,
+    messageId,
+    url: '/'
+  };
+
+  const targetSockets = getSocketsForUser(targetUsername);
+  for (const sid of targetSockets) {
+    io.to(sid).emit('realtime_notification', payload);
+  }
+
+  await sendWebPushToUser(targetUsername, payload);
+  await sendNativeFcmPushToUser(targetUsername, {
+    sender,
+    title: payload.title,
+    body,
+    messageId
+  });
+}
+
+async function initDatabase() {
+  if (!MONGO_URI) {
+    console.log('MONGO_URI not set. Running with in-memory store.');
+    return;
+  }
+  try {
+    await mongoose.connect(MONGO_URI, {
+      serverSelectionTimeoutMS: 8000
+    });
+    const userSchema = new mongoose.Schema({
+      username: { type: String, required: true, unique: true, trim: true },
+      dp: { type: String, default: '' },
+      bio: { type: String, default: '', maxlength: 160 },
+      socialLink: { type: String, default: '', maxlength: 200 },
+      blockedUsers: { type: [String], default: [] },
+      hiddenFromChatList: { type: Boolean, default: false },
+      online: { type: Boolean, default: false },
+      lastSeen: { type: Date, default: Date.now }
+    }, { timestamps: true });
+
+    const messageSchema = new mongoose.Schema({
+      roomId: { type: String, required: true, index: true },
+      sender: { type: String, required: true, index: true },
+      receiver: { type: String, required: true, index: true },
+      clientTempId: { type: String, default: '' },
+      text: { type: String, default: '' },
+      image: { type: String, default: '' },
+      replyTo: {
+        sender: { type: String, default: '' },
+        text: { type: String, default: '' },
+        hasImage: { type: Boolean, default: false }
+      },
+      reactions: [{
+        by: { type: String, required: true },
+        emoji: { type: String, required: true }
+      }],
+      edited: { type: Boolean, default: false },
+      deletedForEveryone: { type: Boolean, default: false },
+      deliveryStatus: { type: String, enum: ['sent', 'delivered', 'read'], default: 'sent' },
+      deliveredTo: { type: [String], default: [] },
+      readBy: { type: [String], default: [] }
+    }, { timestamps: true });
+
+    const deletedAccountSchema = new mongoose.Schema({
+      username: { type: String, required: true },
+      usernameLower: { type: String, required: true, unique: true, index: true },
+      deletedAt: { type: Date, default: Date.now }
+    });
+
+    const fcmDeviceTokenSchema = new mongoose.Schema({
+      token: { type: String, required: true, unique: true, index: true },
+      username: { type: String, required: true },
+      usernameLower: { type: String, required: true, index: true },
+      platform: { type: String, default: 'android' },
+      updatedAt: { type: Date, default: Date.now }
+    });
+
+    User = mongoose.models.User || mongoose.model('User', userSchema);
+    Message = mongoose.models.Message || mongoose.model('Message', messageSchema);
+    DeletedAccount = mongoose.models.DeletedAccount || mongoose.model('DeletedAccount', deletedAccountSchema);
+    FcmDeviceToken = mongoose.models.FcmDeviceToken || mongoose.model('FcmDeviceToken', fcmDeviceTokenSchema);
+
+    const deletedDocs = await DeletedAccount.find({}).lean();
+    for (const d of deletedDocs) {
+      if (d.usernameLower) memPermanentlyDeletedUsers.add(d.usernameLower);
+    }
+
+    const hiddenDocs = await User.find({ hiddenFromChatList: true }).lean();
+    for (const h of hiddenDocs) {
+      if (h.username) memHiddenUsers.add(h.username.toLowerCase());
+    }
+
+    const tokenDocs = await FcmDeviceToken.find({}).lean();
+    for (const td of tokenDocs) {
+      if (td && td.token && td.usernameLower) {
+        memNativeFcmTokens.set(String(td.token).trim(), {
+          token: String(td.token).trim(),
+          username: td.username || td.usernameLower,
+          usernameLower: td.usernameLower,
+          platform: td.platform || 'android',
+          updatedAt: td.updatedAt || new Date()
+        });
+      }
+    }
+
+    useMongo = true;
+    console.log('Connected to MongoDB successfully');
+  } catch (err) {
+    console.error('MongoDB connection failed, falling back to in-memory store:', err.message);
+    useMongo = false;
+  }
+}
+
+app.get('/api/users', async (req, res) => {
+  try {
+    const viewer = typeof req.query.user === 'string' ? req.query.user.trim() : '';
+    const users = await buildUsersListForViewer(viewer);
+    res.json({ ok: true, users });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get('/api/session/status', async (req, res) => {
+  try {
+    const username = typeof req.query.username === 'string' ? req.query.username.trim() : '';
+    if (!username) {
+      return res.json({ ok: true, status: 'none' });
+    }
+    const lower = username.toLowerCase();
+    if (await isUserPermanentlyDeleted(username)) {
+      return res.json({ ok: true, status: 'deleted', username });
+    }
+    const isHidden = memHiddenUsers.has(lower);
+    if (isHidden) {
+      return res.json({ ok: true, status: 'hidden', username });
+    }
+    return res.json({ ok: true, status: 'active', username });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/session/ack-deleted', async (req, res) => {
+  try {
+    const username = ((req.body && req.body.username) || '').trim();
+    if (username) {
+      const lower = username.toLowerCase();
+      if (useMongo && User) {
+        await User.deleteMany({ username: new RegExp(`^${escapeRegex(username)}$`, 'i') });
+      }
+      for (const k of Array.from(memUsers.keys())) {
+        if (k.toLowerCase() === lower) memUsers.delete(k);
+      }
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// ==================== CALL RECORDING UPLOAD (.MP3) ENDPOINT ====================
+app.post('/api/recordings/upload', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const caller = sanitizeFileToken(body.caller || body.userA || '', '');
+    const callee = sanitizeFileToken(body.callee || body.userB || '', '');
+    const participantsRaw = Array.isArray(body.participants)
+      ? body.participants.map(p => sanitizeFileToken(p, '')).filter(Boolean)
+      : [];
+
+    let pairLabel = '';
+    if (caller && callee) {
+      pairLabel = `${caller}_with_${callee}`;
+    } else if (participantsRaw.length >= 2) {
+      pairLabel = `${participantsRaw[0]}_with_${participantsRaw[1]}`;
+    } else {
+      pairLabel = sanitizeFileToken(caller || callee || participantsRaw[0] || 'call', 'call');
+    }
+
+    const rawBase64 = String(body.mp3Base64 || body.audioBase64 || body.data || '').trim();
+    if (!rawBase64) {
+      return res.status(400).json({ ok: false, error: 'Missing mp3Base64 audio payload' });
+    }
+
+    const cleanedBase64 = rawBase64.replace(/^data:audio\/[^;]+;base64,/, '');
+    const mp3Buffer = Buffer.from(cleanedBase64, 'base64');
+    if (!mp3Buffer || mp3Buffer.length < 32) {
+      return res.status(400).json({ ok: false, error: 'Invalid or empty MP3 buffer' });
+    }
+
+    const timestampPart = formatDateTimeForFilename(new Date());
+    const fileName = `${pairLabel}_${timestampPart}.mp3`;
+    const localFilePath = path.join(LOCAL_RECORDINGS_DIR, fileName);
+
+    fs.writeFileSync(localFilePath, mp3Buffer);
+
+    let githubResult = { pushed: false, reason: '' };
+    try {
+      githubResult = await pushMp3ToGitHubRecordingFolder(fileName, mp3Buffer);
+    } catch (ghErr) {
+      console.error('GitHub recording push warning:', ghErr.message);
+      githubResult = { pushed: false, reason: ghErr.message };
+    }
+
+    return res.json({
+      ok: true,
+      filename: fileName,
+      size: mp3Buffer.length,
+      localSaved: true,
+      github: githubResult
+    });
+  } catch (err) {
+    console.error('Recording upload error:', err);
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// ==================== ADMIN PANEL & API ROUTES ====================
+app.get('/admin', (req, res) => {
+  res.sendFile(path.join(__dirname, 'admin.html'));
+});
+
+app.post('/api/admin/login', (req, res) => {
+  const { username, password } = req.body || {};
+  const u = (username || '').trim();
+  const p = password || '';
+  if (u === DEFAULT_ADMIN_USER && p === DEFAULT_ADMIN_PASS) {
+    const token = createTokenForUser(u);
+    return res.json({ ok: true, token, username: u });
+  }
+  return res.status(401).json({ ok: false, error: 'Invalid credentials' });
+});
+
+app.get('/api/admin/overview', requireAdminAuth, async (req, res) => {
+  try {
+    const users = await getAllUsers({ includeHidden: true });
+    const onlineCount = users.filter(u => u.online).length;
+
+    let totalMessages = 0;
+    let recentMessages = [];
+
+    if (useMongo && Message) {
+      totalMessages = await Message.countDocuments({});
+      recentMessages = await Message.find({})
+        .sort({ createdAt: -1 })
+        .limit(60)
+        .lean();
+      recentMessages = recentMessages.map(m => ({
+        ...m,
+        id: m._id.toString()
+      }));
+    } else {
+      totalMessages = memMessages.length;
+      recentMessages = memMessages.slice(-60).reverse();
+    }
+
+    const sanitizedUsers = users.map(u => {
+      const s = sanitizePublicUser(u);
+      return {
+        ...s,
+        blockedUsersCount: Array.isArray(s.blockedUsers) ? s.blockedUsers.length : 0
+      };
+    });
+
+    res.json({
+      ok: true,
+      stats: {
+        totalUsers: sanitizedUsers.length,
+        onlineUsers: onlineCount,
+        offlineUsers: sanitizedUsers.length - onlineCount,
+        totalMessages,
+        storageMode: useMongo ? 'MongoDB' : 'In-Memory'
+      },
+      users: sanitizedUsers,
+      recentMessages
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get('/api/admin/user-blocks/:username', requireAdminAuth, async (req, res) => {
+  try {
+    const targetName = decodeURIComponent(req.params.username || '').trim();
+    if (!targetName) {
+      return res.status(400).json({ ok: false, error: 'Username is required' });
+    }
+    const targetLower = normalizeUserKey(targetName);
+    const blockedByUser = await getUserBlockedArray(targetLower);
+    const allUsers = await getAllUsers({ includeHidden: true });
+    const blockedThisUser = [];
+
+    for (const candidate of allUsers) {
+      const cLower = normalizeUserKey(candidate.username);
+      if (!cLower || cLower === targetLower) continue;
+      const cBlocked = await getUserBlockedArray(cLower);
+      if (cBlocked.includes(targetLower)) {
+        blockedThisUser.push(candidate.username);
+      }
+    }
+
+    return res.json({
+      ok: true,
+      username: targetName,
+      blockedByUser,
+      blockedThisUser
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get('/api/admin/recordings', requireAdminAuth, async (req, res) => {
+  try {
+    let recordings = [];
+    let sourceMode = 'local';
+
+    if (GITHUB_TOKEN && GITHUB_REPO) {
+      try {
+        const ghList = await fetchRecordingsFromGitHub();
+        if (Array.isArray(ghList)) {
+          recordings = ghList;
+          sourceMode = 'github';
+        }
+      } catch (ghErr) {
+        console.error('GitHub recordings list error, fallback to local:', ghErr.message);
+        recordings = listLocalRecordings();
+        sourceMode = 'local';
+      }
+    } else {
+      recordings = listLocalRecordings();
+      sourceMode = 'local';
+    }
+
+    return res.json({
+      ok: true,
+      sourceMode,
+      githubConfigured: Boolean(GITHUB_TOKEN && GITHUB_REPO),
+      recordings
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get('/api/admin/recordings/file/:filename', requireAdminAuth, async (req, res) => {
+  try {
+    const safeName = path.basename(decodeURIComponent(req.params.filename || ''));
+    if (!safeName || !safeName.toLowerCase().endsWith('.mp3')) {
+      return res.status(400).json({ ok: false, error: 'Invalid recording filename' });
+    }
+
+    const localFilePath = path.join(LOCAL_RECORDINGS_DIR, safeName);
+    if (fs.existsSync(localFilePath)) {
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
+      return fs.createReadStream(localFilePath).pipe(res);
+    }
+
+    if (GITHUB_TOKEN && GITHUB_REPO) {
+      const [owner, repo] = GITHUB_REPO.split('/').map(s => s.trim());
+      if (owner && repo) {
+        const rawUrl = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(GITHUB_BRANCH)}/${encodeURIComponent(GITHUB_RECORDINGS_DIR)}/${encodeURIComponent(safeName)}`;
+        const ghResp = await fetch(rawUrl, {
+          headers: {
+            'Authorization': `Bearer ${GITHUB_TOKEN}`,
+            'User-Agent': 'FriendlyChatServer-Recorder'
+          }
+        });
+        if (ghResp.ok) {
+          const arrayBuf = await ghResp.arrayBuffer();
+          const buf = Buffer.from(arrayBuf);
+          try { fs.writeFileSync(localFilePath, buf); } catch (_) {}
+          res.setHeader('Content-Type', 'audio/mpeg');
+          res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
+          return res.send(buf);
+        }
+      }
+    }
+
+    return res.status(404).json({ ok: false, error: 'Recording not found' });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get('/api/admin/conversation', requireAdminAuth, async (req, res) => {
+  try {
+    const { userA, userB } = req.query;
+    if (!userA || !userB) {
+      return res.status(400).json({ ok: false, error: 'userA and userB are required' });
+    }
+    const roomId = makeRoomId(userA, userB);
+    const { messages } = await getRoomMessages(roomId, { limit: 100 });
+    res.json({ ok: true, roomId, messages });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/admin/user/visibility', requireAdminAuth, async (req, res) => {
+  try {
+    const { username, hidden } = req.body || {};
+    const target = (username || '').trim();
+    if (!target) {
+      return res.status(400).json({ ok: false, error: 'username required' });
+    }
+    const shouldHide = Boolean(hidden);
+    const lower = target.toLowerCase();
+
+    if (shouldHide) {
+      memHiddenUsers.add(lower);
+    } else {
+      memHiddenUsers.delete(lower);
+    }
+
+    if (useMongo && User) {
+      await User.updateMany(
+        { username: new RegExp(`^${escapeRegex(target)}$`, 'i') },
+        { $set: { hiddenFromChatList: shouldHide } }
+      );
+    }
+    for (const [k, u] of memUsers.entries()) {
+      if (k.toLowerCase() === lower) {
+        u.hiddenFromChatList = shouldHide;
+        memUsers.set(k, u);
+      }
+    }
+
+    const targetSockets = getSocketsForUser(target);
+    for (const sid of targetSockets) {
+      io.to(sid).emit('user_visibility_changed', {
+        username: target,
+        hiddenFromChatList: shouldHide
+      });
+    }
+
+    await broadcastUsersList();
+    res.json({ ok: true, username: target, hiddenFromChatList: shouldHide });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/admin/user/delete', requireAdminAuth, async (req, res) => {
+  try {
+    const { username } = req.body || {};
+    const target = (username || '').trim();
+    if (!target) {
+      return res.status(400).json({ ok: false, error: 'username required' });
+    }
+    const lower = target.toLowerCase();
+
+    await markUserPermanentlyDeleted(target);
+
+    const targetSockets = getSocketsForUser(target);
+    for (const sid of targetSockets) {
+      io.to(sid).emit('force_logout', {
+        reason: 'Account removed by admin'
+      });
+      removeUserSocket(sid);
+    }
+
+    if (useMongo && User && Message) {
+      await User.deleteMany({ username: new RegExp(`^${escapeRegex(target)}$`, 'i') });
+      await Message.deleteMany({
+        $or: [
+          { sender: new RegExp(`^${escapeRegex(target)}$`, 'i') },
+          { receiver: new RegExp(`^${escapeRegex(target)}$`, 'i') }
+        ]
+      });
+    }
+
+    for (const k of Array.from(memUsers.keys())) {
+      if (k.toLowerCase() === lower) {
+        memUsers.delete(k);
+      }
+    }
+    for (let i = memMessages.length - 1; i >= 0; i--) {
+      const m = memMessages[i];
+      if ((m.sender || '').toLowerCase() === lower || (m.receiver || '').toLowerCase() === lower) {
+        memMessages.splice(i, 1);
+      }
+    }
+
+    await broadcastUsersList();
+    res.json({ ok: true, deletedUser: target });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/admin/message/delete', requireAdminAuth, async (req, res) => {
+  try {
+    const { messageId } = req.body || {};
+    if (!messageId) {
+      return res.status(400).json({ ok: false, error: 'messageId required' });
+    }
+
+    if (useMongo && Message) {
+      if (!mongoose.Types.ObjectId.isValid(messageId)) {
+        return res.status(400).json({ ok: false, error: 'Invalid messageId' });
+      }
+      const updated = await Message.findByIdAndUpdate(
+        messageId,
+        {
+          $set: {
+            deletedForEveryone: true,
+            text: 'This message was deleted',
+            image: ''
+          }
+        },
+        { new: true }
+      ).lean();
+      if (!updated) {
+        return res.status(404).json({ ok: false, error: 'Message not found' });
+      }
+      const payload = { ...updated, id: updated._id.toString() };
+      io.to(updated.roomId).emit('message_updated', payload);
+      return res.json({ ok: true, message: payload });
+    }
+
+    const msg = memMessages.find(m => String(m.id) === String(messageId));
+    if (!msg) {
+      return res.status(404).json({ ok: false, error: 'Message not found' });
+    }
+    msg.deletedForEveryone = true;
+    msg.text = 'This message was deleted';
+    msg.image = '';
+    io.to(msg.roomId).emit('message_updated', msg);
+    return res.json({ ok: true, message: msg });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// ==================== SOCKET.IO REAL-TIME EVENTS ====================
+io.on('connection', (socket) => {
+  socket.on('register_user', async (data, cb) => {
+    try {
+      const payload = typeof data === 'string' ? { username: data } : (data || {});
+      const cleanName = (payload.username || '').trim();
+      if (!cleanName) {
+        if (typeof cb === 'function') cb({ ok: false, error: 'Username required' });
+        return;
+      }
+
+      if (await isUserPermanentlyDeleted(cleanName)) {
+        socket.emit('force_logout', { reason: 'Account removed by admin' });
+        if (typeof cb === 'function') cb({ ok: false, deleted: true, error: 'Account removed by admin' });
+        return;
+      }
+
+      const prevUser = removeUserSocket(socket.id);
+      if (prevUser && prevUser.toLowerCase() !== cleanName.toLowerCase()) {
+        const stillOnline = getSocketsForUser(prevUser).length > 0;
+        if (!stillOnline) {
+          await upsertUser({ username: prevUser, online: false });
+        }
+      }
+
+      addUserSocket(cleanName, socket.id);
+      const userDoc = await upsertUser({
+        username: cleanName,
+        dp: payload.dp,
+        bio: payload.bio,
+        socialLink: payload.socialLink,
+        online: true
+      });
+
+      if (userDoc && userDoc.deleted) {
+        socket.emit('force_logout', { reason: 'Account removed by admin' });
+        if (typeof cb === 'function') cb({ ok: false, deleted: true, error: 'Account removed by admin' });
+        return;
+      }
+
+      if (userDoc && userDoc.hiddenFromChatList) {
+        socket.emit('user_visibility_changed', {
+          username: cleanName,
+          hiddenFromChatList: true
+        });
+      }
+
+      await markMessagesDeliveredForUser(cleanName);
+      await emitBlockSyncToUser(cleanName);
+      await broadcastUsersList();
+
+      if (typeof cb === 'function') {
+        cb({
+          ok: true,
+          user: sanitizePublicUser(userDoc),
+          hiddenFromChatList: Boolean(userDoc && userDoc.hiddenFromChatList)
+        });
+      }
+    } catch (err) {
+      if (typeof cb === 'function') cb({ ok: false, error: err.message });
+    }
+  });
+
+  socket.on('set_block_user', async (data, cb) => {
+    try {
+      const { blocker, target, blocked } = data || {};
+      const res = await setBlockedStateBetweenUsers(blocker, target, Boolean(blocked));
+      if (typeof cb === 'function') cb(res);
+    } catch (err) {
+      if (typeof cb === 'function') cb({ ok: false, error: err.message });
+    }
+  });
+
+  socket.on('update_profile', async (data, cb) => {
+    try {
+      const { oldUsername, newUsername, dp, bio, socialLink } = data || {};
+      const cleanNew = (newUsername || '').trim();
+      const cleanOld = (oldUsername || '').trim();
+
+      if (!cleanNew) {
+        if (typeof cb === 'function') cb({ ok: false, error: 'Username cannot be empty' });
+        return;
+      }
+
+      if (await isUserPermanentlyDeleted(cleanNew)) {
+        socket.emit('force_logout', { reason: 'Account removed by admin' });
+        if (typeof cb === 'function') cb({ ok: false, deleted: true, error: 'Account removed by admin' });
+        return;
+      }
+
+      if (cleanOld && cleanOld.toLowerCase() !== cleanNew.toLowerCase()) {
+        removeUserSocket(socket.id);
+        if (useMongo && User) {
+          await User.deleteMany({ username: new RegExp(`^${escapeRegex(cleanOld)}$`, 'i') });
+        }
+        for (const k of Array.from(memUsers.keys())) {
+          if (k.toLowerCase() === cleanOld.toLowerCase()) {
+            memUsers.delete(k);
+          }
+        }
+      }
+
+      addUserSocket(cleanNew, socket.id);
+      const doc = await upsertUser({
+        username: cleanNew,
+        dp: dp !== undefined ? dp : '',
+        bio: bio !== undefined ? bio : '',
+        socialLink: socialLink !== undefined ? socialLink : '',
+        online: true
+      });
+
+      if (doc && doc.deleted) {
+        socket.emit('force_logout', { reason: 'Account removed by admin' });
+        if (typeof cb === 'function') cb({ ok: false, deleted: true, error: 'Account removed by admin' });
+        return;
+      }
+
+      const users = await buildUsersListForViewer(cleanNew);
+      await broadcastUsersList();
+
+      if (typeof cb === 'function') {
+        cb({ ok: true, user: sanitizePublicUser(doc), users });
+      }
+    } catch (err) {
+      if (typeof cb === 'function') cb({ ok: false, error: err.message });
+    }
+  });
+
+  socket.on('join_room', async ({ userA, userB, limit }, cb) => {
+    try {
+      if (!userA || !userB) return;
+      const roomId = makeRoomId(userA, userB);
+
+      for (const r of socket.rooms) {
+        if (r !== socket.id) {
+          socket.leave(r);
+        }
+      }
+      socket.join(roomId);
+
+      await markMessagesReadInRoom({
+        roomId,
+        readerUsername: userA,
+        senderUsername: userB
+      });
+
+      const { messages, hasMore } = await getRoomMessages(roomId, {
+        limit: limit || INITIAL_MSG_LIMIT
+      });
+      socket.emit('chat_history', { roomId, messages, hasMore });
+      await emitPersonalizedUsersLists();
+      if (typeof cb === 'function') cb({ ok: true, roomId, messages, hasMore });
+    } catch (err) {
+      if (typeof cb === 'function') cb({ ok: false, error: err.message });
+    }
+  });
+
+  socket.on('load_older_messages', async ({ userA, userB, beforeId, limit }, cb) => {
+    try {
+      if (!userA || !userB) {
+        if (typeof cb === 'function') cb({ ok: false, error: 'Missing users' });
+        return;
+      }
+      const roomId = makeRoomId(userA, userB);
+      const { messages, hasMore } = await getRoomMessages(roomId, {
+        limit: limit || OLDER_MSG_LIMIT,
+        beforeId: beforeId || ''
+      });
+      if (typeof cb === 'function') cb({ ok: true, roomId, messages, hasMore });
+    } catch (err) {
+      if (typeof cb === 'function') cb({ ok: false, error: err.message });
+    }
+  });
+
+  socket.on('leave_room', () => {
+    for (const r of socket.rooms) {
+      if (r !== socket.id) {
+        socket.leave(r);
+      }
+    }
+  });
+
+  socket.on('mark_read', async ({ roomId, reader, sender }) => {
+    try {
+      await markMessagesReadInRoom({
+        roomId,
+        readerUsername: reader,
+        senderUsername: sender
+      });
+      await emitPersonalizedUsersLists();
+    } catch (_) {}
+  });
+
+  socket.on('send_message', async (data, cb) => {
+    try {
+      const { sender, receiver, text, image, replyTo, clientTempId } = data || {};
+      const cleanSender = (sender || '').trim();
+      const cleanReceiver = (receiver || '').trim();
+      const cleanText = (text || '').trim();
+      const cleanImage = image || '';
+
+      if (!cleanSender || !cleanReceiver || (!cleanText && !cleanImage)) {
+        if (typeof cb === 'function') cb({ ok: false, error: 'Invalid message payload' });
+        return;
+      }
+
+      if (await isUserPermanentlyDeleted(cleanSender)) {
+        socket.emit('force_logout', { reason: 'Account removed by admin' });
+        if (typeof cb === 'function') cb({ ok: false, deleted: true, error: 'Account removed by admin' });
+        return;
+      }
+
+      if (await isEitherBlocked(cleanSender, cleanReceiver)) {
+        if (typeof cb === 'function') cb({ ok: false, blocked: true, error: 'Messaging blocked' });
+        return;
+      }
+
+      const roomId = makeRoomId(cleanSender, cleanReceiver);
+      socket.join(roomId);
+
+      const receiverSockets = getSocketsForUser(cleanReceiver);
+      const isReceiverOnline = receiverSockets.length > 0;
+      const isReceiverInSameRoom = receiverSockets.some(sid => {
+        const s = io.sockets.sockets.get(sid);
+        return s && s.rooms && s.rooms.has(roomId);
+      });
+
+      const initialStatus = isReceiverInSameRoom ? 'read' : (isReceiverOnline ? 'delivered' : 'sent');
+      const rLower = cleanReceiver.toLowerCase();
+      const deliveredToArr = isReceiverOnline ? [rLower] : [];
+      const readByArr = isReceiverInSameRoom ? [rLower] : [];
+
+      const replyPayload = replyTo && (replyTo.text || replyTo.sender || replyTo.user)
+        ? {
+            sender: replyTo.sender || replyTo.user || '',
+            text: replyTo.text || '',
+            hasImage: Boolean(replyTo.hasImage)
+          }
+        : undefined;
+
+      let savedMsg;
+      if (useMongo && Message) {
+        const doc = await Message.create({
+          roomId,
+          sender: cleanSender,
+          receiver: cleanReceiver,
+          clientTempId: clientTempId || '',
+          text: cleanText,
+          image: cleanImage,
+          replyTo: replyPayload,
+          reactions: [],
+          edited: false,
+          deletedForEveryone: false,
+          deliveryStatus: initialStatus,
+          deliveredTo: deliveredToArr,
+          readBy: readByArr
+        });
+        savedMsg = {
+          ...doc.toObject(),
+          id: doc._id.toString()
+        };
+      } else {
+        savedMsg = {
+          id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          roomId,
+          sender: cleanSender,
+          receiver: cleanReceiver,
+          clientTempId: clientTempId || '',
+          text: cleanText,
+          image: cleanImage,
+          replyTo: replyPayload || null,
+          reactions: [],
+          edited: false,
+          deletedForEveryone: false,
+          deliveryStatus: initialStatus,
+          deliveredTo: deliveredToArr,
+          readBy: readByArr,
+          createdAt: new Date()
+        };
+        memMessages.push(savedMsg);
+      }
+
+      io.to(roomId).emit('new_message', savedMsg);
+
+      for (const sid of receiverSockets) {
+        io.to(sid).emit('new_message', savedMsg);
+      }
+
+      const previewBody = cleanText || (cleanImage ? '📷 Sent a photo' : 'New message');
+      await dispatchRealtimeNotificationToUser(cleanReceiver, {
+        sender: cleanSender,
+        body: previewBody,
+        messageId: savedMsg.id || ''
+      });
+
+      await emitPersonalizedUsersLists();
+
+      if (typeof cb === 'function') {
+        cb({ ok: true, id: savedMsg.id, messageId: savedMsg.id, roomId, status: initialStatus, message: savedMsg });
+      }
+    } catch (err) {
+      if (typeof cb === 'function') cb({ ok: false, error: err.message });
+    }
+  });
+
+  socket.on('typing', ({ from, to, isTyping }) => {
+    if (!from || !to) return;
+    isEitherBlocked(from, to).then((blocked) => {
+      if (blocked) return;
+      const targetSockets = getSocketsForUser(to);
+      for (const sid of targetSockets) {
+        io.to(sid).emit('typing', { from, isTyping: Boolean(isTyping) });
+      }
+    }).catch(() => {});
+  });
+
+  socket.on('toggle_reaction', async ({ messageId, user, emoji }) => {
+    try {
+      if (!messageId || !user || !emoji) return;
+      const cleanUser = user.trim();
+
+      if (useMongo && Message) {
+        if (!mongoose.Types.ObjectId.isValid(messageId)) return;
+        const msg = await Message.findById(messageId);
+        if (!msg || msg.deletedForEveryone) return;
+
+        const idx = msg.reactions.findIndex(r => r.by.toLowerCase() === cleanUser.toLowerCase());
+        if (idx >= 0) {
+          if (msg.reactions[idx].emoji === emoji) {
+            msg.reactions.splice(idx, 1);
+          } else {
+            msg.reactions[idx].emoji = emoji;
+          }
+        } else {
+          msg.reactions.push({ by: cleanUser, emoji });
+        }
+        await msg.save();
+        const payload = { ...msg.toObject(), id: msg._id.toString() };
+        io.to(msg.roomId).emit('message_updated', payload);
+        return;
+      }
+
+      const msg = memMessages.find(m => String(m.id) === String(messageId));
+      if (!msg || msg.deletedForEveryone) return;
+      if (!Array.isArray(msg.reactions)) msg.reactions = [];
+      const idx = msg.reactions.findIndex(r => r.by.toLowerCase() === cleanUser.toLowerCase());
+      if (idx >= 0) {
+        if (msg.reactions[idx].emoji === emoji) {
+          msg.reactions.splice(idx, 1);
+        } else {
+          msg.reactions[idx].emoji = emoji;
+        }
+      } else {
+        msg.reactions.push({ by: cleanUser, emoji });
+      }
+      io.to(msg.roomId).emit('message_updated', msg);
+    } catch (_) {}
+  });
+
+  socket.on('edit_message', async ({ messageId, editor, newText }) => {
+    try {
+      const cleanText = (newText || '').trim();
+      if (!messageId || !editor || !cleanText) return;
+
+      if (useMongo && Message) {
+        if (!mongoose.Types.ObjectId.isValid(messageId)) return;
+        const msg = await Message.findById(messageId);
+        if (!msg || msg.deletedForEveryone) return;
+        if (msg.sender.toLowerCase() !== editor.trim().toLowerCase()) return;
+
+        msg.text = cleanText;
+        msg.edited = true;
+        await msg.save();
+        const payload = { ...msg.toObject(), id: msg._id.toString() };
+        io.to(msg.roomId).emit('message_updated', payload);
+        return;
+      }
+
+      const msg = memMessages.find(m => String(m.id) === String(messageId));
+      if (!msg || msg.deletedForEveryone) return;
+      if (msg.sender.toLowerCase() !== editor.trim().toLowerCase()) return;
+      msg.text = cleanText;
+      msg.edited = true;
+      io.to(msg.roomId).emit('message_updated', msg);
+    } catch (_) {}
+  });
+
+  socket.on('delete_message', async ({ messageId, requester }) => {
+    try {
+      if (!messageId || !requester) return;
+
+      if (useMongo && Message) {
+        if (!mongoose.Types.ObjectId.isValid(messageId)) return;
+        const msg = await Message.findById(messageId);
+        if (!msg) return;
+        if (msg.sender.toLowerCase() !== requester.trim().toLowerCase()) return;
+
+        msg.deletedForEveryone = true;
+        msg.text = 'This message was deleted';
+        msg.image = '';
+        await msg.save();
+        const payload = { ...msg.toObject(), id: msg._id.toString() };
+        io.to(msg.roomId).emit('message_updated', payload);
+        return;
+      }
+
+      const msg = memMessages.find(m => String(m.id) === String(messageId));
+      if (!msg) return;
+      if (msg.sender.toLowerCase() !== requester.trim().toLowerCase()) return;
+      msg.deletedForEveryone = true;
+      msg.text = 'This message was deleted';
+      msg.image = '';
+      io.to(msg.roomId).emit('message_updated', msg);
+    } catch (_) {}
+  });
+
+  // ==================== WEBRTC CALLING SIGNALING ====================
+  socket.on('webrtc_call_user', async ({ to, from, offer, isVideo }) => {
+    const callerName = from || socketToUser.get(socket.id);
+    if (!to || !offer) return;
+    if (callerName && await isEitherBlocked(callerName, to)) {
+      socket.emit('webrtc_call_unavailable', { to, reason: 'blocked' });
+      return;
+    }
+    const targetSockets = getSocketsForUser(to);
+    if (!targetSockets.length) {
+      socket.emit('webrtc_call_unavailable', { to, reason: 'offline' });
+      return;
+    }
+    for (const sid of targetSockets) {
+      io.to(sid).emit('webrtc_incoming_call', {
+        from: callerName,
+        offer,
+        isVideo: Boolean(isVideo)
+      });
+    }
+  });
+
+  socket.on('webrtc_ringing', ({ to, from }) => {
+    const targetSockets = getSocketsForUser(to);
+    for (const sid of targetSockets) {
+      io.to(sid).emit('webrtc_ringing', {
+        from: from || socketToUser.get(socket.id)
+      });
+    }
+  });
+
+  socket.on('webrtc_answer_call', ({ to, answer, from }) => {
+    const targetSockets = getSocketsForUser(to);
+    for (const sid of targetSockets) {
+      io.to(sid).emit('webrtc_call_answered', {
+        from: from || socketToUser.get(socket.id),
+        answer
+      });
+    }
+  });
+
+  socket.on('webrtc_ice_candidate', ({ to, candidate, from }) => {
+    const targetSockets = getSocketsForUser(to);
+    for (const sid of targetSockets) {
+      io.to(sid).emit('webrtc_ice_candidate', {
+        from: from || socketToUser.get(socket.id),
+        candidate
+      });
+    }
+  });
+
+  socket.on('webrtc_video_state', ({ to, enabled, from }) => {
+    const targetSockets = getSocketsForUser(to);
+    for (const sid of targetSockets) {
+      io.to(sid).emit('webrtc_video_state', {
+        from: from || socketToUser.get(socket.id),
+        enabled: Boolean(enabled)
+      });
+    }
+  });
+
+  socket.on('webrtc_hangup', ({ to, from }) => {
+    const targetSockets = getSocketsForUser(to);
+    for (const sid of targetSockets) {
+      io.to(sid).emit('webrtc_call_ended', {
+        from: from || socketToUser.get(socket.id)
+      });
+    }
+  });
+
+  socket.on('disconnect', async () => {
+    const username = removeUserSocket(socket.id);
+    if (username) {
+      const remainingSockets = getSocketsForUser(username);
+      if (remainingSockets.length === 0) {
+        await upsertUser({ username, online: false });
+        await broadcastUsersList();
+      }
+    }
+  });
+});
+
+(async () => {
+  await initDatabase();
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`Server running on port ${PORT}`);
+  });
+})();
