@@ -1,0 +1,14 @@
+{
+  "appId": "com.bazigarr.friendlychat",
+  "appName": "Friendly Chat",
+  "webDir": "www",
+  "server": {
+    "url": "https://friendly-chating-server.onrender.com",
+    "cleartext": false
+  },
+  "plugins": {
+    "PushNotifications": {
+      "presentationOptions": ["badge", "sound", "alert"]
+    }
+  }
+}
