@@ -1,0 +1,25 @@
+{
+  "name": "Friendly Chat",
+  "short_name": "Friendly Chat",
+  "description": "Real-time chat with voice/video calls and push notifications",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#ffe6eb",
+  "theme_color": "#d81b60",
+  "icons": [
+    {
+      "src": "/bg.jpg",
+      "sizes": "192x192",
+      "type": "image/jpeg",
+      "purpose": "any"
+    },
+    {
+      "src": "/bg.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any"
+    }
+  ]
+}
