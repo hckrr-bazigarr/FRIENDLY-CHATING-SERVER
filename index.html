@@ -5491,7 +5491,10 @@
         try {
             const cap = window.Capacitor;
             const platform = (typeof cap?.getPlatform === 'function' ? cap.getPlatform() : '') || 'android';
-            await fetch('/api/push/native-token', {
+            const baseUrl = (typeof window.location !== 'undefined' && window.location.origin && window.location.origin.startsWith('http'))
+                ? window.location.origin
+                : 'https://friendly-chating-server.onrender.com';
+            await fetch(`${baseUrl}/api/push/native-token`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -5554,7 +5557,7 @@
                     const senderToOpen = String(data.sender || '').trim();
                     if (!senderToOpen) return;
 
-                    if (myUsername && typeof openPrivateChat === 'function') {
+                    if (myUsername && !isReturningLoginGate && typeof openPrivateChat === 'function') {
                         setTimeout(() => openPrivateChat(senderToOpen), 250);
                     } else {
                         pendingOpenSenderFromPush = senderToOpen;
