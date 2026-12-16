@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <b>A Real-Time 1-on-1 Private Chat & Voice Calling Platform with Admin Moderation.</b>
+  <b>A Real-Time 1-on-1 Private Chat & Voice & video Calling Platform with Admin Moderation.</b>
 </p>
 
 <p align="center">
@@ -74,24 +74,11 @@
 
 - **MongoDB** — Persistent storage for users, messages, aliases, and deleted-account notices.
 - **Mongoose** — MongoDB schema modeling and queries.
-- **WebRTC** — Peer-to-peer voice calling.
+- **WebRTC** — Peer-to-peer voice & Video calling.
 
----
+## 🚀 OUR SERVER !!
 
-## ⚙️ Requirements
-
-Before installation, make sure you have:
-
-- **Node.js** 18 or newer
-- **npm**
-- **Git**
-- **MongoDB** database URI *(optional — falls back to in-memory storage if omitted)*
-- Modern web browser
-
----
-
-## 🚀 Installation
-
-### Step 1 — Clone Repository
-```bash
-git clone [https://github.com/hckrr-bazigarr/FRIENDLY-CHATING-SERVER.git](https://github.com/hckrr-bazigarr/FRIENDLY-CHATING-SERVER.git)
+### OPEN LINK TO ENJOY CHATING !!
+```
+https://friendly-chating-server.onrender.com
+```
