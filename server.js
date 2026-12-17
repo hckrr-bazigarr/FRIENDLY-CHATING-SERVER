@@ -1158,10 +1158,6 @@ async function sendNativeFcmPushToUser(targetUsername, { sender, title, body, me
     try {
       await messaging.send({
         token,
-        notification: {
-          title: notifTitle,
-          body: notifBody
-        },
         data: {
           sender: senderStr,
           receiver: receiverStr,
@@ -1171,13 +1167,7 @@ async function sendNativeFcmPushToUser(targetUsername, { sender, title, body, me
           url: '/'
         },
         android: {
-          priority: 'high',
-          notification: {
-            channelId: 'chat_alerts',
-            sound: 'default',
-            defaultSound: true,
-            visibility: 'public'
-          }
+          priority: 'high'
         }
       });
     } catch (err) {
