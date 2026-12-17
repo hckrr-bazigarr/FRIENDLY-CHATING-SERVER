@@ -99,7 +99,7 @@ public class FriendlyMessagingService extends FirebaseMessagingService {
         Intent openAppIntent = new Intent(context, MainActivity.class);
         openAppIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         int openFlags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.IMMUTABLE) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             openFlags |= PendingIntent.FLAG_IMMUTABLE;
         }
         PendingIntent contentIntent = PendingIntent.getActivity(context, notifId + 1, openAppIntent, openFlags);
