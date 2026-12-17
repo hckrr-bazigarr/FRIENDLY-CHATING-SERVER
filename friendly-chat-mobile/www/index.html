@@ -2311,6 +2311,15 @@
         homeScreen.style.display = 'none';
         chatScreen.style.display = 'none';
         setupOverlay.style.display = 'flex';
+
+        if (window.__pendingOpenChatUser && actionBtn && !window.__autoClickedReturningLogin) {
+            window.__autoClickedReturningLogin = true;
+            setTimeout(() => {
+                if (setupOverlay && setupOverlay.style.display !== 'none' && actionBtn) {
+                    actionBtn.click();
+                }
+            }, 250);
+        }
     }
 
     function showFirstTimeSetupScreen() {
@@ -3134,16 +3143,16 @@
 
         messageTextStore.set(data.id, data.text || '');
 
+        const effectiveMe = String(myUsername || localStorage.getItem('friendly_chat_username') || '').trim();
         const rawSender = (data.sender !== undefined && data.sender !== null && String(data.sender).trim() !== '')
             ? data.sender
             : (data.from || data.username || '');
         const normSender = String(rawSender).trim().toLowerCase();
-        const normMe = String(myUsername || '').trim().toLowerCase();
+        const normMe = effectiveMe.toLowerCase();
         const isMe = Boolean(normSender && normMe && normSender === normMe);
         const wrapper = document.createElement('div');
         wrapper.className = `message-wrapper ${isMe ? 'sent' : 'received'}`;
-        const forceSent = isMe || Boolean(normSender && normMe && normSender === normMe);
-        if (forceSent) {
+        if (isMe) {
             wrapper.classList.remove('received');
             wrapper.classList.add('sent');
         } else {
