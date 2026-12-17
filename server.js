@@ -843,11 +843,26 @@ async function upsertUser({ username, dp, bio, socialLink, online }) {
   return record;
 }
 
+function buildRoomIdVariants(roomId) {
+  const raw = String(roomId || '').trim();
+  if (!raw) return [];
+  const lower = raw.toLowerCase();
+  const variants = new Set([raw, lower]);
+  const parts = lower.split('__').filter(Boolean);
+  if (parts.length === 2) {
+    const [a, b] = parts;
+    variants.add(`${a}__${b}`);
+    variants.add(`${b}__${a}`);
+  }
+  return Array.from(variants).map(v => new RegExp(`^${escapeRegex(v)}$`, 'i'));
+}
+
 async function getRoomMessages(roomId, { limit = INITIAL_MSG_LIMIT, beforeId = '' } = {}) {
   const safeLimit = Math.max(1, Math.min(100, Number(limit) || INITIAL_MSG_LIMIT));
 
   if (useMongo && Message) {
-    const query = { roomId };
+    const roomPatterns = buildRoomIdVariants(roomId);
+    const query = roomPatterns.length > 0 ? { roomId: { $in: roomPatterns } } : { roomId };
     if (beforeId && mongoose.Types.ObjectId.isValid(beforeId)) {
       query._id = { $lt: new mongoose.Types.ObjectId(beforeId) };
     }
