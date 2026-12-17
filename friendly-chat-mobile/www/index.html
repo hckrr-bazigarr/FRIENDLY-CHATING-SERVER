@@ -2276,6 +2276,14 @@
     let isReturningLoginGate = false;
 
     function showReturningLoginScreen() {
+        if (window.__pendingOpenChatUser && !window.__autoOpenFromNotif) {
+            window.__autoOpenFromNotif = true;
+            setTimeout(function() {
+                const loginBtn = document.querySelector('#returningLoginOverlay button, #returningLoginBtn, [onclick*="ReturningLogin"], [onclick*="enterChat"]');
+                if (loginBtn) loginBtn.click();
+                if (typeof window.consumePendingOpenChat === 'function') window.consumePendingOpenChat();
+            }, 300);
+        }
         isReturningLoginGate = true;
         const titleEl = document.getElementById('setupPanelTitle');
         const inputEl = document.getElementById('setupUsernameInput');
@@ -3134,9 +3142,13 @@
         const isMe = Boolean(normSender && normMe && normSender === normMe);
         const wrapper = document.createElement('div');
         wrapper.className = `message-wrapper ${isMe ? 'sent' : 'received'}`;
-        if (isMe) {
+        const forceSent = isMe || Boolean(normSender && normMe && normSender === normMe);
+        if (forceSent) {
             wrapper.classList.remove('received');
             wrapper.classList.add('sent');
+        } else {
+            wrapper.classList.remove('sent');
+            wrapper.classList.add('received');
         }
         wrapper.id = data.id;
         wrapper.dataset.sender = String(data.sender || '');
