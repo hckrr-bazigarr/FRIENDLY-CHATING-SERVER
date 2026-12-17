@@ -2902,6 +2902,28 @@
         }
     }, { passive: true });
 
+
+    window.openChatFromNative = function(partnerUsername) {
+        const target = String(partnerUsername || window.__pendingOpenChatUser || '').trim();
+        if (!target) return;
+        window.__pendingOpenChatUser = target;
+        if (!myUsername) return;
+        if (typeof openPrivateChat === 'function') {
+            window.__pendingOpenChatUser = null;
+            openPrivateChat(target);
+        }
+    };
+
+    function consumePendingOpenChat() {
+        if (!window.__pendingOpenChatUser || !myUsername) return;
+        const target = String(window.__pendingOpenChatUser || '').trim();
+        if (!target) return;
+        window.__pendingOpenChatUser = null;
+        if (typeof openPrivateChat === 'function') {
+            openPrivateChat(target);
+        }
+    }
+
     function openPrivateChat(partnerUsername) {
         activePartner = partnerUsername;
         document.getElementById('activePartnerName').innerText = partnerUsername;

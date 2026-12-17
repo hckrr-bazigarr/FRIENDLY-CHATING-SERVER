@@ -98,6 +98,9 @@ public class FriendlyMessagingService extends FirebaseMessagingService {
 
         Intent openAppIntent = new Intent(context, MainActivity.class);
         openAppIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        if (sender != null && !sender.trim().isEmpty()) {
+            openAppIntent.putExtra("open_chat_user", sender.trim());
+        }
         int openFlags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             openFlags |= PendingIntent.FLAG_IMMUTABLE;

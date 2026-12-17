@@ -3,6 +3,7 @@ package com.bazigarr.friendlychat;
 import android.Manifest;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.content.Intent;
 import android.os.Bundle;
 import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
@@ -23,6 +24,7 @@ public class MainActivity extends BridgeActivity {
 
         FriendlyMessagingService.ensureNotificationChannel(this);
         ensureCallPermissions();
+        forwardOpenChatIntent(getIntent());
 
         WebView webView = getBridge() != null ? getBridge().getWebView() : null;
         if (webView != null) {
@@ -90,5 +92,29 @@ public class MainActivity extends BridgeActivity {
                 }
             });
         }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        forwardOpenChatIntent(intent);
+    }
+
+    private void forwardOpenChatIntent(Intent intent) {
+        if (intent == null) return;
+        String targetUser = intent.getStringExtra("open_chat_user");
+        if (targetUser == null || targetUser.trim().isEmpty()) return;
+        String safeUser = targetUser.trim()
+                .replace("\\", "\\\\")
+                .replace("'", "\\'")
+                .replace("\n", " ")
+                .replace("\r", " ");
+        String js = "(function(){ window.__pendingOpenChatUser = '" + safeUser + "'; if (typeof window.openChatFromNative === 'function') { window.openChatFromNative('" + safeUser + "'); } })();";
+        try {
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                getBridge().getWebView().post(() -> getBridge().getWebView().evaluateJavascript(js, null));
+            }
+        } catch (Exception ignored) {}
     }
 }
