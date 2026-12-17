@@ -21,6 +21,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        FriendlyMessagingService.ensureNotificationChannel(this);
         ensureCallPermissions();
 
         WebView webView = getBridge() != null ? getBridge().getWebView() : null;
