@@ -257,8 +257,9 @@ function escapeRegex(str) {
 }
 
 function makeRoomId(userA, userB) {
-  return [String(userA).trim(), String(userB).trim()]
-    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+  return [String(userA || '').trim().toLowerCase(), String(userB || '').trim().toLowerCase()]
+    .filter(Boolean)
+    .sort()
     .join('__');
 }
 
