@@ -1194,6 +1194,101 @@ async function sendNativeFcmPushToUser(targetUsername, { sender, title, body, me
   }
 }
 
+app.post('/api/push/reply', async (req, res) => {
+  try {
+    const fromUser = String((req.body && (req.body.from || req.body.sender || req.body.username)) || '').trim();
+    const toUser = String((req.body && (req.body.to || req.body.receiver || req.body.recipient)) || '').trim();
+    const replyText = String((req.body && (req.body.text || req.body.body || req.body.message)) || '').trim();
+
+    if (!fromUser || !toUser || !replyText) {
+      return res.status(400).json({ ok: false, error: 'from, to, and text are required' });
+    }
+
+    const fromKey = normalizeUserKey(fromUser);
+    const toKey = normalizeUserKey(toUser);
+    if (!fromKey || !toKey || fromKey === toKey) {
+      return res.status(400).json({ ok: false, error: 'Invalid sender or receiver' });
+    }
+
+    const roomId = typeof getDirectRoomId === 'function'
+      ? getDirectRoomId(fromKey, toKey)
+      : [fromKey, toKey].sort().join('__');
+
+    let savedMsg;
+    if (typeof useMongo !== 'undefined' && useMongo && typeof Message !== 'undefined' && Message) {
+      const doc = await Message.create({
+        roomId,
+        sender: fromKey,
+        receiver: toKey,
+        clientTempId: '',
+        text: replyText,
+        image: '',
+        replyTo: null,
+        reactions: [],
+        edited: false,
+        deletedForEveryone: false,
+        deliveryStatus: 'sent',
+        deliveredTo: [],
+        readBy: [fromKey]
+      });
+      savedMsg = {
+        ...doc.toObject(),
+        id: doc._id.toString()
+      };
+    } else {
+      savedMsg = {
+        id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        roomId,
+        sender: fromKey,
+        receiver: toKey,
+        clientTempId: '',
+        text: replyText,
+        image: '',
+        replyTo: null,
+        reactions: [],
+        edited: false,
+        deletedForEveryone: false,
+        deliveryStatus: 'sent',
+        deliveredTo: [],
+        readBy: [fromKey],
+        createdAt: new Date()
+      };
+      if (typeof memMessages !== 'undefined' && Array.isArray(memMessages)) {
+        memMessages.push(savedMsg);
+      }
+    }
+
+    if (typeof io !== 'undefined' && io) {
+      io.to(roomId).emit('new_message', savedMsg);
+      if (typeof getSocketsForUser === 'function') {
+        for (const sid of getSocketsForUser(toKey)) {
+          io.to(sid).emit('new_message', savedMsg);
+        }
+        for (const sid of getSocketsForUser(fromKey)) {
+          io.to(sid).emit('new_message', savedMsg);
+        }
+      }
+    }
+
+    if (typeof dispatchRealtimeNotificationToUser === 'function') {
+      await dispatchRealtimeNotificationToUser(toKey, {
+        sender: fromKey,
+        body: replyText,
+        messageId: savedMsg.id || ''
+      });
+    }
+
+    if (typeof emitPersonalizedUsersLists === 'function') {
+      await emitPersonalizedUsersLists();
+    }
+
+    return res.json({ ok: true, message: savedMsg });
+  } catch (err) {
+    console.error('Notification reply error:', err);
+    return res.status(500).json({ ok: false, error: 'Failed to send notification reply' });
+  }
+});
+
 app.post('/api/push/native-token', async (req, res) => {
   try {
     const username = ((req.body && req.body.username) || '').trim();
