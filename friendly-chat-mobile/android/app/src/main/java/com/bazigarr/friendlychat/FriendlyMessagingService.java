@@ -93,7 +93,7 @@ public class FriendlyMessagingService extends FirebaseMessagingService {
                 replyPendingIntent
         )
                 .addRemoteInput(remoteInput)
-                .setAllowGeneratedReplies(true)
+                .setAllowGeneratedReplies(false)
                 .build();
 
         Intent openAppIntent = new Intent(context, MainActivity.class);

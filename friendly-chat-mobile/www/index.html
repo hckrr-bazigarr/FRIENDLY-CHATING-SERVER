@@ -2954,8 +2954,10 @@
     }
 
     socket.on('chat_history', ({ roomId, messages, hasMore }) => {
-        if (!activePartner) return;
-        activeRoomId = roomId;
+        if (!activePartner || !myUsername) return;
+        const expectedRoom = [String(myUsername).trim().toLowerCase(), String(activePartner).trim().toLowerCase()].sort().join('__');
+        if (roomId && expectedRoom && String(roomId).trim().toLowerCase() !== expectedRoom) return;
+        activeRoomId = roomId || expectedRoom;
         renderInitialRoomMessages(Array.isArray(messages) ? messages : [], Boolean(hasMore));
         scrollToBottom();
     });
@@ -2984,9 +2986,11 @@
         }
 
         if (!activePartner) return;
+        const msgSenderLower = (msg.sender || '').trim().toLowerCase();
+        const msgReceiverLower = (msg.receiver || '').trim().toLowerCase();
         const isCurrentChat =
-            (msg.sender === myUsername && msg.receiver === activePartner) ||
-            (msg.sender === activePartner && msg.receiver === myUsername);
+            (msgSenderLower === meLower && msgReceiverLower === activePartnerLower) ||
+            (msgSenderLower === activePartnerLower && msgReceiverLower === meLower);
 
         if (!isCurrentChat) return;
         activeRoomId = msg.roomId || activeRoomId;
@@ -3099,10 +3103,12 @@
 
         messageTextStore.set(data.id, data.text || '');
 
-        const isMe = data.sender === myUsername;
+        const isMe = String(data.sender || '').trim().toLowerCase() === String(myUsername || '').trim().toLowerCase();
         const wrapper = document.createElement('div');
         wrapper.className = `message-wrapper ${isMe ? 'sent' : 'received'}`;
         wrapper.id = data.id;
+        wrapper.dataset.sender = String(data.sender || '');
+        wrapper.dataset.me = String(myUsername || '');
         if (data.clientTempId) {
             wrapper.dataset.tempId = data.clientTempId;
         }

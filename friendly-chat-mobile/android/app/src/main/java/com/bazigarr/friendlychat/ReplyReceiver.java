@@ -5,6 +5,10 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.widget.Toast;
+import android.util.Log;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.Person;
 import androidx.core.app.RemoteInput;
@@ -70,9 +74,19 @@ public class ReplyReceiver extends BroadcastReceiver {
                     os.write(raw);
                     os.flush();
                 }
-                conn.getResponseCode();
+                int code = conn.getResponseCode();
+                final String msgStatus = "Reply API " + code + " (" + body.optString("from") + "->" + body.optString("to") + ")";
+                Log.d("ReplyReceiver", msgStatus);
+                new Handler(Looper.getMainLooper()).post(() ->
+                    Toast.makeText(appContext, msgStatus, Toast.LENGTH_LONG).show()
+                );
                 conn.disconnect();
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                Log.e("ReplyReceiver", "Failed to send push reply", e);
+                final String errMsg = "Reply err: " + e.getMessage();
+                new Handler(Looper.getMainLooper()).post(() ->
+                    Toast.makeText(appContext, errMsg, Toast.LENGTH_LONG).show()
+                );
             }
         });
     }
