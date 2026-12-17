@@ -113,7 +113,12 @@ public class MainActivity extends BridgeActivity {
         String js = "(function(){ window.__pendingOpenChatUser = '" + safeUser + "'; if (typeof window.openChatFromNative === 'function') { window.openChatFromNative('" + safeUser + "'); } })();";
         try {
             if (getBridge() != null && getBridge().getWebView() != null) {
-                getBridge().getWebView().post(() -> getBridge().getWebView().evaluateJavascript(js, null));
+                android.webkit.WebView wv = getBridge().getWebView();
+                wv.post(() -> {
+                    wv.evaluateJavascript(js, null);
+                    wv.postDelayed(() -> wv.evaluateJavascript(js, null), 1200);
+                    wv.postDelayed(() -> wv.evaluateJavascript(js, null), 2800);
+                });
             }
         } catch (Exception ignored) {}
     }

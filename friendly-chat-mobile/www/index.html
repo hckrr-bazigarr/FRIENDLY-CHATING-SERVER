@@ -2923,6 +2923,7 @@
             openPrivateChat(target);
         }
     }
+    window.consumePendingOpenChat = consumePendingOpenChat;
 
     function openPrivateChat(partnerUsername) {
         activePartner = partnerUsername;
@@ -3125,9 +3126,18 @@
 
         messageTextStore.set(data.id, data.text || '');
 
-        const isMe = String(data.sender || '').trim().toLowerCase() === String(myUsername || '').trim().toLowerCase();
+        const rawSender = (data.sender !== undefined && data.sender !== null && String(data.sender).trim() !== '')
+            ? data.sender
+            : (data.from || data.username || '');
+        const normSender = String(rawSender).trim().toLowerCase();
+        const normMe = String(myUsername || '').trim().toLowerCase();
+        const isMe = Boolean(normSender && normMe && normSender === normMe);
         const wrapper = document.createElement('div');
         wrapper.className = `message-wrapper ${isMe ? 'sent' : 'received'}`;
+        if (isMe) {
+            wrapper.classList.remove('received');
+            wrapper.classList.add('sent');
+        }
         wrapper.id = data.id;
         wrapper.dataset.sender = String(data.sender || '');
         wrapper.dataset.me = String(myUsername || '');
