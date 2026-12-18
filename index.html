@@ -6466,10 +6466,18 @@
 </script>
 
 <style id="bazi-hacker-gate-style">
+html.bazi-gate-pending #usernameSetupOverlay,
+body.bazi-gate-pending #usernameSetupOverlay,
+#baziAccessGateOverlay.active ~ #usernameSetupOverlay {
+  display: none !important;
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
 #baziAccessGateOverlay {
   position: fixed;
   inset: 0;
-  z-index: 99999;
+  z-index: 2147483647;
   display: none;
   align-items: center;
   justify-content: center;
@@ -6567,6 +6575,7 @@
   font-weight: 700;
   color: #f0fdfa;
   margin: 0 0 18px;
+  white-space: pre-line;
 }
 .bazi-gate-label {
   display: block;
@@ -6586,6 +6595,7 @@
   font-size: 15px;
   letter-spacing: 0.18em;
   outline: none;
+  -webkit-text-security: disc;
 }
 .bazi-gate-input:focus {
   border-color: #2dd4bf;
@@ -6629,6 +6639,20 @@
   font-size: 11px;
   padding: 0;
 }
+#chatScreen,
+#chatView,
+#conversationScreen,
+.chat-screen.active,
+.chat-view.active,
+.chat-overlay.open {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100dvh !important;
+  z-index: 9990 !important;
+  background: #f9b4c8 !important;
+  overflow: hidden !important;
+}
 </style>
 <script id="bazi-hacker-access-gate">
 (function () {
@@ -6667,7 +6691,7 @@
           <div class="bazi-gate-badge">● ROOT AUTH // ACCESS GATE</div>
           <p id="baziGateHeading" class="bazi-gate-title">Dear USER\nENTER ACCESS KEY TO ENTER HACKERS WORLD 🌎 !</p>
           <label class="bazi-gate-label" for="baziAccessKeyInput">ACCESS KEY</label>
-          <input id="baziAccessKeyInput" class="bazi-gate-input" type="password" autocomplete="off" placeholder="Enter access key" />
+          <input id="baziAccessKeyInput" class="bazi-gate-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" placeholder="Enter access key" />
           <button id="baziAccessUnlockBtn" class="bazi-gate-btn" type="button">OPEN PRIVATE WORLD</button>
           <div id="baziAccessError" class="bazi-gate-error"></div>
           <div class="bazi-gate-footer">
@@ -6696,15 +6720,16 @@
     function verifyKey() {
       const val = (input.value || "").trim().toUpperCase();
       if (val === REQUIRED_KEY) {
-        unlockedThisBoot = true; document.documentElement.classList.remove("bazi-gate-pending");
+        unlockedThisBoot = true;
         registerMode = false;
+        document.documentElement.classList.remove("bazi-gate-pending");
         if (alarmTimer) clearTimeout(alarmTimer);
         el.classList.remove("alarm-active", "active");
         el.style.display = "none";
         const err = document.getElementById("baziAccessError");
         if (err) err.textContent = "";
         const setupOverlay = document.getElementById("usernameSetupOverlay");
-        if (setupOverlay) { setupOverlay.style.display = "none"; setupOverlay.style.opacity = "0"; setupOverlay.style.pointerEvents = "none"; }
+        if (setupOverlay) setupOverlay.style.display = "none";
         const home = document.getElementById("homeScreen");
         if (home) home.style.display = "flex";
       } else {
@@ -6717,8 +6742,9 @@
     btn.addEventListener("click", verifyKey);
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") verifyKey(); });
     regBtn.addEventListener("click", () => {
-      registerMode = true; document.documentElement.classList.remove("bazi-gate-pending");
+      registerMode = true;
       unlockedThisBoot = false;
+      document.documentElement.classList.remove("bazi-gate-pending");
       if (alarmTimer) clearTimeout(alarmTimer);
       el.classList.remove("alarm-active", "active");
       el.style.display = "none";
@@ -6728,7 +6754,12 @@
       } catch (_) {}
       if (typeof window.showFirstTimeSetupScreen === "function") window.showFirstTimeSetupScreen();
       const setupOverlay = document.getElementById("usernameSetupOverlay");
-      if (setupOverlay) setupOverlay.style.display = "flex";
+      if (setupOverlay) {
+        setupOverlay.style.display = "flex";
+        setupOverlay.style.opacity = "1";
+        setupOverlay.style.visibility = "visible";
+        setupOverlay.style.pointerEvents = "auto";
+      }
     });
     return el;
   }
@@ -6742,7 +6773,13 @@
     }
     const user = getStoredUsername();
     if (!user) return;
-    if (setupOverlay) { setupOverlay.style.display = "none"; setupOverlay.style.opacity = "0"; setupOverlay.style.pointerEvents = "none"; }
+    document.documentElement.classList.add("bazi-gate-pending");
+    if (setupOverlay) {
+      setupOverlay.style.setProperty("display", "none", "important");
+      setupOverlay.style.setProperty("opacity", "0", "important");
+      setupOverlay.style.setProperty("visibility", "hidden", "important");
+      setupOverlay.style.setProperty("pointer-events", "none", "important");
+    }
     if (home) home.style.display = "none";
     const overlay = ensureOverlay();
     if (!overlay) {
@@ -6750,8 +6787,7 @@
       return;
     }
     const heading = document.getElementById("baziGateHeading");
-    if (heading) heading.textContent = `Dear ${user}
-ENTER ACCESS KEY TO ENTER HACKERS WORLD 🌎 !`;
+    if (heading) heading.textContent = `Dear ${user}\nENTER ACCESS KEY TO ENTER HACKERS WORLD 🌎 !`;
     overlay.style.display = "flex";
     overlay.classList.add("active");
   }
@@ -6768,81 +6804,19 @@ ENTER ACCESS KEY TO ENTER HACKERS WORLD 🌎 !`;
     }
   }, true);
 
+  syncGate();
+  window.addEventListener("DOMContentLoaded", syncGate);
   window.addEventListener("load", () => setTimeout(syncGate, 100));
-  setInterval(syncGate, 800);
+  const gateTimer = setInterval(syncGate, 500);
   setTimeout(() => {
+    try { clearInterval(gateTimer); } catch (_) {}
     const el = document.getElementById("baziAccessGateOverlay");
     const home = document.getElementById("homeScreen");
     if ((!el || !el.classList.contains("active")) && home && home.style.display === "none") {
+      document.documentElement.classList.remove("bazi-gate-pending");
       home.style.display = "flex";
     }
-  }, 4000);
-})();
-</script>
-<style id="bazi-gate-flash-guard">
-html.bazi-gate-pending #usernameSetupOverlay,
-body.bazi-gate-pending #usernameSetupOverlay {
-  opacity: 0 !important;
-  visibility: hidden !important;
-  pointer-events: none !important;
-}
-#baziAccessGateOverlay {
-  z-index: 2147483647 !important;
-}
-.bazi-gate-title {
-  white-space: pre-line !important;
-}
-</style>
-<style id="bazi-chat-drawer-and-flash-fix">
-html.bazi-gate-pending #usernameSetupOverlay,
-body.bazi-gate-pending #usernameSetupOverlay,
-#baziAccessGateOverlay.active ~ #usernameSetupOverlay {
-  display: none !important;
-  opacity: 0 !important;
-  visibility: hidden !important;
-  pointer-events: none !important;
-}
-#chatScreen,
-#chatView,
-#conversationScreen,
-.chat-screen.active,
-.chat-view.active,
-.chat-overlay.open {
-  position: fixed !important;
-  inset: 0 !important;
-  width: 100vw !important;
-  height: 100dvh !important;
-  z-index: 9990 !important;
-  background: #f9b4c8 !important;
-  overflow: hidden !important;
-}
-</style>
-<script id="bazi-chat-drawer-and-flash-guard">
-(function () {
-  function hardenGate() {
-    const inp = document.getElementById("baziAccessKeyInput");
-    if (inp) {
-      inp.setAttribute("type", "text");
-      inp.setAttribute("autocomplete", "off");
-      inp.setAttribute("autocorrect", "off");
-      inp.setAttribute("autocapitalize", "characters");
-      inp.setAttribute("spellcheck", "false");
-      inp.style.webkitTextSecurity = "disc";
-    }
-    const gate = document.getElementById("baziAccessGateOverlay");
-    const setup = document.getElementById("usernameSetupOverlay");
-    if (gate && gate.classList.contains("active") && setup) {
-      setup.style.setProperty("display", "none", "important");
-    }
-  }
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", hardenGate, { once: true });
-  } else {
-    hardenGate();
-  }
-  const mo = new MutationObserver(hardenGate);
-  mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true });
-  setTimeout(() => { try { mo.disconnect(); } catch (_) {} }, 15000);
+  }, 15000);
 })();
 </script>
 </body>
