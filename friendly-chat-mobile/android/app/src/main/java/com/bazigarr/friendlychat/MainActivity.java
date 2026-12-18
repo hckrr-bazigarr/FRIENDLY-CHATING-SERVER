@@ -1,9 +1,9 @@
 package com.bazigarr.friendlychat;
 
 import android.Manifest;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
-import android.content.Intent;
 import android.os.Bundle;
 import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
@@ -17,6 +17,7 @@ import java.util.List;
 public class MainActivity extends BridgeActivity {
     private static final int CALL_PERMISSIONS_REQUEST_CODE = 1001;
     private PermissionRequest pendingWebPermissionRequest;
+    private String pendingOpenChatUser = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -95,6 +96,14 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onResume() {
+        super.onResume();
+        if (pendingOpenChatUser != null && !pendingOpenChatUser.isEmpty()) {
+            dispatchUserToWebView(pendingOpenChatUser);
+        }
+    }
+
+    @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
@@ -105,6 +114,12 @@ public class MainActivity extends BridgeActivity {
         if (intent == null) return;
         String targetUser = intent.getStringExtra("open_chat_user");
         if (targetUser == null || targetUser.trim().isEmpty()) return;
+        pendingOpenChatUser = targetUser.trim();
+        dispatchUserToWebView(pendingOpenChatUser);
+    }
+
+    private void dispatchUserToWebView(String targetUser) {
+        if (targetUser == null || targetUser.trim().isEmpty()) return;
         String safeUser = targetUser.trim()
                 .replace("\\", "\\\\")
                 .replace("'", "\\'")
@@ -113,10 +128,11 @@ public class MainActivity extends BridgeActivity {
         String js = "(function(){ window.__pendingOpenChatUser = '" + safeUser + "'; if (typeof window.openChatFromNative === 'function') { window.openChatFromNative('" + safeUser + "'); } })();";
         try {
             if (getBridge() != null && getBridge().getWebView() != null) {
-                android.webkit.WebView wv = getBridge().getWebView();
+                WebView wv = getBridge().getWebView();
                 wv.post(() -> {
                     wv.evaluateJavascript(js, null);
-                    wv.postDelayed(() -> wv.evaluateJavascript(js, null), 1200);
+                    wv.postDelayed(() -> wv.evaluateJavascript(js, null), 600);
+                    wv.postDelayed(() -> wv.evaluateJavascript(js, null), 1500);
                     wv.postDelayed(() -> wv.evaluateJavascript(js, null), 2800);
                 });
             }
