@@ -2631,10 +2631,21 @@
             }
             registerCurrentUser(() => {
                 if (activePartner) {
-                    socket.emit('join_room', { userA: myUsername, userB: activePartner, limit: 40 }, (res) => {
+                    const __rk = [String(myUsername || '').trim().toLowerCase(), String(activePartner || '').trim().toLowerCase()].sort().join('__');
+                    const __cachedMsgs = (typeof window.baziLoadCache === 'function') ? window.baziLoadCache('room_' + __rk, 24 * 60 * 60 * 1000) : null;
+                    if (Array.isArray(__cachedMsgs) && __cachedMsgs.length > 0) {
+                        if (typeof loadOlderIndicator !== 'undefined' && loadOlderIndicator) loadOlderIndicator.style.display = 'none';
+                        renderInitialRoomMessages(__cachedMsgs, true);
+                        scrollToBottom();
+                    }
+                    socket.emit('join_room', { userA: myUsername, userB: activePartner, limit: 30 }, (res) => {
                         if (res && res.ok) {
                             activeRoomId = res.roomId;
-                            renderInitialRoomMessages(Array.isArray(res.messages) ? res.messages : [], Boolean(res.hasMore));
+                            const __msgs = Array.isArray(res.messages) ? res.messages : [];
+                            if (typeof window.baziSaveCache === 'function') {
+                                window.baziSaveCache('room_' + __rk, __msgs);
+                            }
+                            renderInitialRoomMessages(__msgs, Boolean(res.hasMore));
                             scrollToBottom();
                         }
                     });
@@ -2646,6 +2657,9 @@
     });
 
     socket.on('users_list', (users) => {
+        if (myUsername && Array.isArray(users) && typeof window.baziSaveCache === "function") {
+            window.baziSaveCache("users_" + String(myUsername).trim().toLowerCase(), users);
+        }
         latestUsers = applyBlockPrivacyToUsersList(users);
         renderUsersList();
         updateActivePartnerHeader();
@@ -2973,8 +2987,14 @@
         cancelReply();
         typingIndicator.style.display = 'none';
 
+        const __openKey = [String(myUsername || '').trim().toLowerCase(), String(partnerUsername || '').trim().toLowerCase()].sort().join('__');
+        const __cachedOpenMsgs = (typeof window.baziLoadCache === 'function') ? window.baziLoadCache('room_' + __openKey, 24 * 60 * 60 * 1000) : null;
         clearChatMessagesDom();
-        if (loadOlderIndicator) {
+        if (Array.isArray(__cachedOpenMsgs) && __cachedOpenMsgs.length > 0) {
+            if (loadOlderIndicator) loadOlderIndicator.style.display = 'none';
+            renderInitialRoomMessages(__cachedOpenMsgs, true);
+            scrollToBottom();
+        } else if (loadOlderIndicator) {
             loadOlderIndicator.style.display = 'block';
             loadOlderIndicator.textContent = 'Loading messages...';
         }
@@ -2988,10 +3008,14 @@
         });
         renderUsersList();
 
-        socket.emit('join_room', { userA: myUsername, userB: partnerUsername, limit: 40 }, (res) => {
+        socket.emit('join_room', { userA: myUsername, userB: partnerUsername, limit: 30 }, (res) => {
             if (res && res.ok) {
                 activeRoomId = res.roomId;
-                renderInitialRoomMessages(Array.isArray(res.messages) ? res.messages : [], Boolean(res.hasMore));
+                const __msgs = Array.isArray(res.messages) ? res.messages : [];
+                if (typeof window.baziSaveCache === 'function') {
+                    window.baziSaveCache('room_' + __openKey, __msgs);
+                }
+                renderInitialRoomMessages(__msgs, Boolean(res.hasMore));
                 scrollToBottom();
             }
         });
