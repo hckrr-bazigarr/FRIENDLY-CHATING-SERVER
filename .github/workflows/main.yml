@@ -4,6 +4,10 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - "server.js"
+      - "README.md"
+      - "docs/**"
   workflow_dispatch:
 
 jobs:
@@ -20,10 +24,22 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('friendly-chat-mobile/android/**/*.gradle*', 'friendly-chat-mobile/android/**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "20"
+          cache: "npm"
+          cache-dependency-path: friendly-chat-mobile/package-lock.json
 
       - name: Install dependencies and sync Capacitor
         working-directory: friendly-chat-mobile
@@ -35,7 +51,7 @@ jobs:
         working-directory: friendly-chat-mobile/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --build-cache
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
