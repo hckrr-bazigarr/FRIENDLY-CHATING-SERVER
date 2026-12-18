@@ -2651,8 +2651,10 @@
                             return;
                         }
                         activeRoomId = res.roomId;
-                        renderInitialRoomMessages(__msgs, Boolean(res.hasMore));
-                        scrollToBottom();
+                        if (__msgs.length > 0 || !chatMessagesDiv || chatMessagesDiv.children.length === 0) {
+                            renderInitialRoomMessages(__msgs, Boolean(res.hasMore));
+                            scrollToBottom();
+                        }
                     });
                 } else {
                     fetchUsersFallback();
@@ -6427,6 +6429,33 @@
 </script>
 
 
+<script id="bazi-fast-boot">
+(function () {
+  try {
+    var applyGateBypass = function () {
+      var titleEl = document.getElementById('setupPanelTitle');
+      var inputEl = document.getElementById('setupUsernameInput');
+      var home = document.getElementById('homeScreen');
+      var hasSaved = Boolean(inputEl && inputEl.value && inputEl.value.trim());
+      if (titleEl && titleEl.textContent && titleEl.textContent.indexOf('WELCOME BACK') !== -1 && hasSaved) {
+        var panel = titleEl.closest('.auth-card, .setup-card, .login-box, .modal, section, div') || titleEl.parentElement;
+        if (panel && panel.id !== 'homeScreen') {
+          panel.style.display = 'none';
+        }
+        if (home) home.style.display = 'flex';
+      }
+    };
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', applyGateBypass, { once: true });
+    } else {
+      applyGateBypass();
+    }
+    var obs = new MutationObserver(applyGateBypass);
+    obs.observe(document.documentElement || document.body, { childList: true, subtree: true, characterData: true });
+    setTimeout(function () { try { obs.disconnect(); } catch (e) {} }, 5000);
+  } catch (e) {}
+})();
+</script>
 <script id="bazi-swr-runtime">
 (function () {
   if (window.__baziSwrWired) return;
