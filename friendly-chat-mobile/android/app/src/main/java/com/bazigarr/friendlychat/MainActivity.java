@@ -115,6 +115,7 @@ public class MainActivity extends BridgeActivity {
         String targetUser = intent.getStringExtra("open_chat_user");
         if (targetUser == null || targetUser.trim().isEmpty()) return;
         pendingOpenChatUser = targetUser.trim();
+        FriendlyMessagingService.clearThreadForPartner(this, pendingOpenChatUser);
         dispatchUserToWebView(pendingOpenChatUser);
     }
 

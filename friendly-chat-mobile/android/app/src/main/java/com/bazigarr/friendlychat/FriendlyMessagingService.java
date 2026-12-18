@@ -16,6 +16,9 @@ import java.util.Map;
 import android.content.SharedPreferences;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.Set;
 public class FriendlyMessagingService extends FirebaseMessagingService {
     public static final String CHANNEL_ID = "chat_alerts";
 
@@ -90,7 +93,16 @@ public class FriendlyMessagingService extends FirebaseMessagingService {
             while (arr.length() > MAX_HISTORY_MSGS) {
                 arr.remove(0);
             }
-            prefs.edit().putString(key, arr.toString()).apply();
+            SharedPreferences.Editor editor = prefs.edit();
+            editor.putString(key, arr.toString());
+            if (author != null && !author.trim().isEmpty() && !"You".equalsIgnoreCase(author.trim())) {
+                editor.putString("owner_" + notifId, author.trim());
+            }
+            Set<String> idSet = new LinkedHashSet<>(Arrays.asList(prefs.getString("known_notif_ids", "").split(",")));
+            idSet.remove("");
+            idSet.add(String.valueOf(notifId));
+            editor.putString("known_notif_ids", String.join(",", idSet));
+            editor.apply();
         } catch (Exception ignored) {}
     }
 
@@ -99,6 +111,48 @@ public class FriendlyMessagingService extends FirebaseMessagingService {
         try {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     .edit().remove("thread_" + notifId).apply();
+        } catch (Exception ignored) {}
+    }
+
+
+    public static int computeNotifId(String sender, String receiver) {
+        String s = sender != null ? sender.trim() : "";
+        String r = receiver != null ? receiver.trim() : "";
+        int notifId = Math.abs((s + "_" + r).hashCode());
+        return notifId == 0 ? 1001 : notifId;
+    }
+
+    public static void clearThreadForPartner(Context context, String partner) {
+        if (context == null || partner == null || partner.trim().isEmpty()) return;
+        String p = partner.trim();
+        try {
+            NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            SharedPreferences.Editor editor = prefs.edit();
+
+            int baseId = computeNotifId(p, "");
+            editor.remove("thread_" + baseId);
+            editor.remove("owner_" + baseId);
+            if (nm != null) nm.cancel(baseId);
+
+            String savedIds = prefs.getString("known_notif_ids", "");
+            Set<String> remaining = new LinkedHashSet<>();
+            for (String token : savedIds.split(",")) {
+                token = token.trim();
+                if (token.isEmpty()) continue;
+                String owner = prefs.getString("owner_" + token, "");
+                if (p.equalsIgnoreCase(owner)) {
+                    editor.remove("thread_" + token);
+                    editor.remove("owner_" + token);
+                    try {
+                        if (nm != null) nm.cancel(Integer.parseInt(token));
+                    } catch (Exception ignored) {}
+                } else {
+                    remaining.add(token);
+                }
+            }
+            editor.putString("known_notif_ids", String.join(",", remaining));
+            editor.apply();
         } catch (Exception ignored) {}
     }
 
