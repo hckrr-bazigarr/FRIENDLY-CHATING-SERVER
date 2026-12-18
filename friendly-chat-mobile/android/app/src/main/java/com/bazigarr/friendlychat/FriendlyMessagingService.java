@@ -22,8 +22,8 @@ public class FriendlyMessagingService extends FirebaseMessagingService {
         if (remoteMessage == null) return;
 
         Map<String, String> data = remoteMessage.getData();
-        String sender = data.get("sender") != null ? data.get("sender") : "Friendly Chat";
-        String receiver = data.get("receiver") != null ? data.get("receiver") : "";
+        String sender = data.get("sender") != null ? data.get("sender").trim() : "Friendly Chat";
+        String receiver = data.get("receiver") != null ? data.get("receiver").trim() : "";
         String body = data.get("body");
 
         if ((body == null || body.isEmpty()) && remoteMessage.getNotification() != null) {
@@ -49,6 +49,20 @@ public class FriendlyMessagingService extends FirebaseMessagingService {
                 nm.createNotificationChannel(channel);
             }
         }
+    }
+
+    public static PendingIntent createOpenChatPendingIntent(Context context, String sender, int requestCode) {
+        Intent openAppIntent = new Intent(context, MainActivity.class);
+        openAppIntent.setAction("com.bazigarr.friendlychat.OPEN_CHAT_" + (sender != null ? sender.trim().toLowerCase() : "default"));
+        openAppIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (sender != null && !sender.trim().isEmpty()) {
+            openAppIntent.putExtra("open_chat_user", sender.trim());
+        }
+        int openFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            openFlags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        return PendingIntent.getActivity(context, requestCode, openAppIntent, openFlags);
     }
 
     public static void showInlineReplyNotification(Context context, String sender, String receiver, String body) {
@@ -96,16 +110,7 @@ public class FriendlyMessagingService extends FirebaseMessagingService {
                 .setAllowGeneratedReplies(false)
                 .build();
 
-        Intent openAppIntent = new Intent(context, MainActivity.class);
-        openAppIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        if (sender != null && !sender.trim().isEmpty()) {
-            openAppIntent.putExtra("open_chat_user", sender.trim());
-        }
-        int openFlags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            openFlags |= PendingIntent.FLAG_IMMUTABLE;
-        }
-        PendingIntent contentIntent = PendingIntent.getActivity(context, notifId + 1, openAppIntent, openFlags);
+        PendingIntent contentIntent = createOpenChatPendingIntent(context, sender, notifId + 1);
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
