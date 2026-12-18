@@ -239,7 +239,7 @@ if (!fs.existsSync(LOCAL_RECORDINGS_DIR)) {
   fs.mkdirSync(LOCAL_RECORDINGS_DIR, { recursive: true });
 }
 
-const INITIAL_MSG_LIMIT = 40;
+const INITIAL_MSG_LIMIT = 30;
 const OLDER_MSG_LIMIT = 40;
 
 app.use(express.json({ limit: '35mb' }));
