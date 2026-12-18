@@ -1726,6 +1726,21 @@
         .attach-icon-gallery { background: linear-gradient(135deg, #8e24aa, #5e35b1); }
 
     </style>
+<script id="bazi-gate-pre-boot">
+(function () {
+  try {
+    var hasUser = false;
+    var keys = ["friendly_username", "username", "bazi_username", "currentUser", "savedUsername"];
+    for (var i = 0; i < keys.length; i++) {
+      var v = (localStorage.getItem(keys[i]) || "").trim();
+      if (v) { hasUser = true; break; }
+    }
+    if (hasUser) {
+      document.documentElement.classList.add("bazi-gate-pending");
+    }
+  } catch (_) {}
+})();
+</script>
 </head>
 <body>
 
@@ -6650,10 +6665,10 @@
         </div>
         <div class="bazi-gate-body">
           <div class="bazi-gate-badge">● ROOT AUTH // ACCESS GATE</div>
-          <p id="baziGateHeading" class="bazi-gate-title">Dear USER ENTER ACCESS KEY TO ENTER HACKERS WORLD 🌎 !</p>
+          <p id="baziGateHeading" class="bazi-gate-title">Dear USER\nENTER ACCESS KEY TO ENTER HACKERS WORLD 🌎 !</p>
           <label class="bazi-gate-label" for="baziAccessKeyInput">ACCESS KEY</label>
           <input id="baziAccessKeyInput" class="bazi-gate-input" type="password" autocomplete="off" placeholder="Enter access key" />
-          <button id="baziAccessUnlockBtn" class="bazi-gate-btn" type="button">[ EXECUTE SESSION UNLOCK ]</button>
+          <button id="baziAccessUnlockBtn" class="bazi-gate-btn" type="button">OPEN PRIVATE WORLD</button>
           <div id="baziAccessError" class="bazi-gate-error"></div>
           <div class="bazi-gate-footer">
             <span>LOCKED ON EVERY RELOAD</span>
@@ -6681,7 +6696,7 @@
     function verifyKey() {
       const val = (input.value || "").trim().toUpperCase();
       if (val === REQUIRED_KEY) {
-        unlockedThisBoot = true;
+        unlockedThisBoot = true; document.documentElement.classList.remove("bazi-gate-pending");
         registerMode = false;
         if (alarmTimer) clearTimeout(alarmTimer);
         el.classList.remove("alarm-active", "active");
@@ -6689,7 +6704,7 @@
         const err = document.getElementById("baziAccessError");
         if (err) err.textContent = "";
         const setupOverlay = document.getElementById("usernameSetupOverlay");
-        if (setupOverlay) setupOverlay.style.display = "none";
+        if (setupOverlay) { setupOverlay.style.display = "none"; setupOverlay.style.opacity = "0"; setupOverlay.style.pointerEvents = "none"; }
         const home = document.getElementById("homeScreen");
         if (home) home.style.display = "flex";
       } else {
@@ -6702,7 +6717,7 @@
     btn.addEventListener("click", verifyKey);
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") verifyKey(); });
     regBtn.addEventListener("click", () => {
-      registerMode = true;
+      registerMode = true; document.documentElement.classList.remove("bazi-gate-pending");
       unlockedThisBoot = false;
       if (alarmTimer) clearTimeout(alarmTimer);
       el.classList.remove("alarm-active", "active");
@@ -6727,7 +6742,7 @@
     }
     const user = getStoredUsername();
     if (!user) return;
-    if (setupOverlay) setupOverlay.style.display = "none";
+    if (setupOverlay) { setupOverlay.style.display = "none"; setupOverlay.style.opacity = "0"; setupOverlay.style.pointerEvents = "none"; }
     if (home) home.style.display = "none";
     const overlay = ensureOverlay();
     if (!overlay) {
@@ -6735,7 +6750,8 @@
       return;
     }
     const heading = document.getElementById("baziGateHeading");
-    if (heading) heading.textContent = `Dear ${user} ENTER ACCESS KEY TO ENTER HACKERS WORLD 🌎 !`;
+    if (heading) heading.textContent = `Dear ${user}
+ENTER ACCESS KEY TO ENTER HACKERS WORLD 🌎 !`;
     overlay.style.display = "flex";
     overlay.classList.add("active");
   }
@@ -6763,5 +6779,19 @@
   }, 4000);
 })();
 </script>
+<style id="bazi-gate-flash-guard">
+html.bazi-gate-pending #usernameSetupOverlay,
+body.bazi-gate-pending #usernameSetupOverlay {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+#baziAccessGateOverlay {
+  z-index: 2147483647 !important;
+}
+.bazi-gate-title {
+  white-space: pre-line !important;
+}
+</style>
 </body>
 </html>
