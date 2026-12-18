@@ -21,6 +21,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONObject;
 
+import android.content.SharedPreferences;
+import org.json.JSONArray;
 public class ReplyReceiver extends BroadcastReceiver {
     public static final String ACTION_INLINE_REPLY = "com.bazigarr.friendlychat.ACTION_INLINE_REPLY";
     public static final String KEY_TEXT_REPLY = "key_text_reply";
@@ -103,14 +105,39 @@ public class ReplyReceiver extends BroadcastReceiver {
         Person peer = new Person.Builder().setName(displaySender).build();
 
         long now = System.currentTimeMillis();
+        try {
+            SharedPreferences prefs = context.getSharedPreferences("friendly_notif_history", Context.MODE_PRIVATE);
+            if (lastIncomingMsg != null && !lastIncomingMsg.isEmpty() && !prefs.contains("thread_" + notifId)) {
+                FriendlyMessagingService.appendMessageHistory(context, notifId, displaySender, lastIncomingMsg, now - 1000);
+            }
+        } catch (Exception ignored) {}
+        FriendlyMessagingService.appendMessageHistory(context, notifId, "You", replyText, now);
+
         NotificationCompat.MessagingStyle style = new NotificationCompat.MessagingStyle(me)
                 .setConversationTitle(displaySender);
 
-        if (lastIncomingMsg != null && !lastIncomingMsg.isEmpty()) {
-            style.addMessage(lastIncomingMsg, now - 1000, peer);
+        boolean addedAny = false;
+        try {
+            SharedPreferences prefs = context.getSharedPreferences("friendly_notif_history", Context.MODE_PRIVATE);
+            JSONArray arr = new JSONArray(prefs.getString("thread_" + notifId, "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj == null) continue;
+                String mAuthor = obj.optString("author", "");
+                String mText = obj.optString("text", "");
+                long mTs = obj.optLong("ts", now);
+                if (mText.isEmpty()) continue;
+                Person msgPerson = "You".equals(mAuthor) ? null : new Person.Builder().setName(mAuthor.isEmpty() ? displaySender : mAuthor).build();
+                style.addMessage(mText, mTs, msgPerson);
+                addedAny = true;
+            }
+        } catch (Exception ignored) {}
+        if (!addedAny) {
+            if (lastIncomingMsg != null && !lastIncomingMsg.isEmpty()) {
+                style.addMessage(lastIncomingMsg, now - 1000, peer);
+            }
+            style.addMessage(replyText, now, (Person) null);
         }
-        // Mark as sent by self (null person => You)
-        style.addMessage(replyText, now, (Person) null);
 
         // Keep contentIntent so tapping the notification ALWAYS auto-opens sender's chat room
         PendingIntent contentIntent = FriendlyMessagingService.createOpenChatPendingIntent(

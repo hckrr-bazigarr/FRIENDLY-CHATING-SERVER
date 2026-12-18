@@ -13,6 +13,9 @@ import com.google.firebase.messaging.FirebaseMessagingService;
 import com.google.firebase.messaging.RemoteMessage;
 import java.util.Map;
 
+import android.content.SharedPreferences;
+import org.json.JSONArray;
+import org.json.JSONObject;
 public class FriendlyMessagingService extends FirebaseMessagingService {
     public static final String CHANNEL_ID = "chat_alerts";
 
@@ -69,18 +72,70 @@ public class FriendlyMessagingService extends FirebaseMessagingService {
         return PendingIntent.getActivity(context, requestCode, openAppIntent, openFlags);
     }
 
+
+    private static final String PREFS_NAME = "friendly_notif_history";
+    private static final int MAX_HISTORY_MSGS = 10;
+
+    public static void appendMessageHistory(Context context, int notifId, String author, String text, long timestamp) {
+        if (context == null || text == null || text.trim().isEmpty()) return;
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String key = "thread_" + notifId;
+            JSONArray arr = new JSONArray(prefs.getString(key, "[]"));
+            JSONObject item = new JSONObject();
+            item.put("author", author != null ? author : "");
+            item.put("text", text);
+            item.put("ts", timestamp);
+            arr.put(item);
+            while (arr.length() > MAX_HISTORY_MSGS) {
+                arr.remove(0);
+            }
+            prefs.edit().putString(key, arr.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    public static void clearMessageHistory(Context context, int notifId) {
+        if (context == null) return;
+        try {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().remove("thread_" + notifId).apply();
+        } catch (Exception ignored) {}
+    }
+
     public static void showInlineReplyNotification(Context context, String sender, String receiver, String body) {
         ensureNotificationChannel(context);
 
         int notifId = Math.abs((sender + "_" + receiver).hashCode());
         if (notifId == 0) notifId = 1001;
 
+        long now = System.currentTimeMillis();
+        appendMessageHistory(context, notifId, sender, body, now);
+
         Person me = new Person.Builder().setName("You").build();
         Person peer = new Person.Builder().setName(sender).build();
 
         NotificationCompat.MessagingStyle style = new NotificationCompat.MessagingStyle(me)
-                .setConversationTitle(sender)
-                .addMessage(body, System.currentTimeMillis(), peer);
+                .setConversationTitle(sender);
+
+        boolean addedAny = false;
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            JSONArray arr = new JSONArray(prefs.getString("thread_" + notifId, "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj == null) continue;
+                String mAuthor = obj.optString("author", "");
+                String mText = obj.optString("text", "");
+                long mTs = obj.optLong("ts", now);
+                if (mText.isEmpty()) continue;
+                Person msgPerson = "You".equals(mAuthor) ? null : new Person.Builder().setName(mAuthor.isEmpty() ? sender : mAuthor).build();
+                style.addMessage(mText, mTs, msgPerson);
+                addedAny = true;
+            }
+        } catch (Exception ignored) {}
+        if (!addedAny) {
+            style.addMessage(body, now, peer);
+        }
 
         RemoteInput remoteInput = new RemoteInput.Builder(ReplyReceiver.KEY_TEXT_REPLY)
                 .setLabel("Type a message...")
