@@ -6429,33 +6429,6 @@
 </script>
 
 
-<script id="bazi-fast-boot">
-(function () {
-  try {
-    var applyGateBypass = function () {
-      var titleEl = document.getElementById('setupPanelTitle');
-      var inputEl = document.getElementById('setupUsernameInput');
-      var home = document.getElementById('homeScreen');
-      var hasSaved = Boolean(inputEl && inputEl.value && inputEl.value.trim());
-      if (titleEl && titleEl.textContent && titleEl.textContent.indexOf('WELCOME BACK') !== -1 && hasSaved) {
-        var panel = titleEl.closest('.auth-card, .setup-card, .login-box, .modal, section, div') || titleEl.parentElement;
-        if (panel && panel.id !== 'homeScreen') {
-          panel.style.display = 'none';
-        }
-        if (home) home.style.display = 'flex';
-      }
-    };
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', applyGateBypass, { once: true });
-    } else {
-      applyGateBypass();
-    }
-    var obs = new MutationObserver(applyGateBypass);
-    obs.observe(document.documentElement || document.body, { childList: true, subtree: true, characterData: true });
-    setTimeout(function () { try { obs.disconnect(); } catch (e) {} }, 5000);
-  } catch (e) {}
-})();
-</script>
 <script id="bazi-swr-runtime">
 (function () {
   if (window.__baziSwrWired) return;
@@ -6477,5 +6450,346 @@
 })();
 </script>
 
+<style id="bazi-hacker-gate-style">
+#baziAccessGateOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background:
+    radial-gradient(circle at 50% 18%, rgba(0, 255, 200, 0.10), transparent 48%),
+    radial-gradient(circle at 80% 85%, rgba(255, 36, 94, 0.14), transparent 52%),
+    linear-gradient(rgba(0, 255, 190, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 255, 190, 0.045) 1px, transparent 1px),
+    #04090d;
+  background-size: auto, auto, 28px 28px, 28px 28px, auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+#baziAccessGateOverlay.active {
+  display: flex;
+}
+#baziAccessGateOverlay.alarm-active {
+  animation: baziAlarmBg 0.35s steps(2, end) infinite;
+}
+@keyframes baziAlarmBg {
+  0% {
+    box-shadow: inset 0 0 0 4px rgba(255, 30, 70, 0.85), inset 0 0 90px rgba(255, 20, 60, 0.45);
+    background-color: #16040a;
+  }
+  50% {
+    box-shadow: inset 0 0 0 4px rgba(0, 245, 212, 0.55), inset 0 0 70px rgba(255, 30, 70, 0.2);
+    background-color: #050b12;
+  }
+  100% {
+    box-shadow: inset 0 0 0 4px rgba(255, 30, 70, 0.85), inset 0 0 90px rgba(255, 20, 60, 0.45);
+    background-color: #16040a;
+  }
+}
+.bazi-gate-card {
+  width: 100%;
+  max-width: 420px;
+  border-radius: 18px;
+  background: rgba(7, 17, 24, 0.94);
+  border: 1px solid rgba(34, 211, 238, 0.28);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.75), 0 0 32px rgba(0, 255, 198, 0.08);
+  overflow: hidden;
+  color: #e6fffb;
+}
+#baziAccessGateOverlay.alarm-active .bazi-gate-card {
+  border-color: #ff2a5f;
+  box-shadow: 0 0 40px rgba(255, 42, 95, 0.55);
+  animation: baziGateShake 0.16s linear infinite;
+}
+@keyframes baziGateShake {
+  0% { transform: translateX(-4px); }
+  50% { transform: translateX(4px); }
+  100% { transform: translateX(0); }
+}
+.bazi-gate-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  background: rgba(2, 9, 14, 0.75);
+  font-size: 12px;
+  color: #7dd3fc;
+}
+.bazi-gate-dots {
+  display: flex;
+  gap: 7px;
+}
+.bazi-gate-dots span {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+}
+.bazi-gate-dots span:nth-child(1) { background: #ff5f56; }
+.bazi-gate-dots span:nth-child(2) { background: #ffbd2e; }
+.bazi-gate-dots span:nth-child(3) { background: #27c93f; }
+.bazi-gate-body {
+  padding: 22px 20px;
+}
+.bazi-gate-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: #2dd4bf;
+  background: rgba(13, 148, 136, 0.16);
+  border: 1px solid rgba(45, 212, 191, 0.35);
+  margin-bottom: 14px;
+}
+.bazi-gate-title {
+  font-size: 17px;
+  line-height: 1.45;
+  font-weight: 700;
+  color: #f0fdfa;
+  margin: 0 0 18px;
+}
+.bazi-gate-label {
+  display: block;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: #67e8f9;
+  margin-bottom: 8px;
+}
+.bazi-gate-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 13px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(3, 12, 18, 0.95);
+  color: #ecfeff;
+  font-size: 15px;
+  letter-spacing: 0.18em;
+  outline: none;
+}
+.bazi-gate-input:focus {
+  border-color: #2dd4bf;
+  box-shadow: 0 0 0 3px rgba(45, 212, 191, 0.16);
+}
+.bazi-gate-btn {
+  margin-top: 14px;
+  width: 100%;
+  padding: 13px 16px;
+  border: 0;
+  border-radius: 12px;
+  cursor: pointer;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #ffffff;
+  background: linear-gradient(90deg, #0f766e 0%, #1d4ed8 55%, #9f1239 100%);
+}
+.bazi-gate-error {
+  margin-top: 12px;
+  min-height: 20px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #ff4d79;
+  text-align: center;
+}
+.bazi-gate-footer {
+  margin-top: 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  color: #94a3b8;
+}
+.bazi-gate-link {
+  background: none;
+  border: 0;
+  color: #38bdf8;
+  text-decoration: underline;
+  cursor: pointer;
+  font-size: 11px;
+  padding: 0;
+}
+</style>
+<script id="bazi-hacker-access-gate">
+(function () {
+  const REQUIRED_KEY = "EVOL";
+  let alarmTimer = null;
+  let unlockedThisBoot = false;
+  let registerMode = false;
+
+  function getStoredUsername() {
+    const keys = [
+      "friendly_username",
+      "username",
+      "bazi_username",
+      "currentUser",
+      "savedUsername"
+    ];
+    for (const k of keys) {
+      try {
+        const v = (localStorage.getItem(k) || "").trim();
+        if (v) return v;
+      } catch (_) {}
+    }
+    const inp = document.getElementById("setupUsernameInput");
+    if (inp && inp.value && inp.value.trim()) return inp.value.trim();
+    return "";
+  }
+
+  function ensureOverlay() {
+    let el = document.getElementById("baziAccessGateOverlay");
+    if (el) return el;
+    el = document.createElement("div");
+    el.id = "baziAccessGateOverlay";
+    el.innerHTML = `
+      <div class="bazi-gate-card" role="dialog" aria-modal="true">
+        <div class="bazi-gate-topbar">
+          <div class="bazi-gate-dots"><span></span><span></span><span></span></div>
+          <span>root@bazigarr:~/auth</span>
+        </div>
+        <div class="bazi-gate-body">
+          <div class="bazi-gate-badge">● ROOT AUTH // ACCESS GATE</div>
+          <p id="baziGateHeading" class="bazi-gate-title">Dear USER ENTER ACCESS KEY TO ENTER HACKERS WORLD 🌎 !</p>
+          <label class="bazi-gate-label" for="baziAccessKeyInput">ACCESS KEY</label>
+          <input id="baziAccessKeyInput" class="bazi-gate-input" type="password" autocomplete="off" placeholder="Enter access key" />
+          <button id="baziAccessUnlockBtn" class="bazi-gate-btn" type="button">[ EXECUTE SESSION UNLOCK ]</button>
+          <div id="baziAccessError" class="bazi-gate-error"></div>
+          <div class="bazi-gate-footer">
+            <span>LOCKED ON EVERY RELOAD</span>
+            <button id="baziSwitchRegisterBtn" class="bazi-gate-link" type="button">Register new user</button>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(el);
+
+    const input = document.getElementById("baziAccessKeyInput");
+    const btn = document.getElementById("baziAccessUnlockBtn");
+    const regBtn = document.getElementById("baziSwitchRegisterBtn");
+
+    function triggerAlarm() {
+      const err = document.getElementById("baziAccessError");
+      if (err) err.textContent = "PLEASE ENTER CORRECT ACCESS KEY 🗝️";
+      el.classList.remove("alarm-active");
+      void el.offsetWidth;
+      el.classList.add("alarm-active");
+      if (alarmTimer) clearTimeout(alarmTimer);
+      alarmTimer = setTimeout(() => {
+        el.classList.remove("alarm-active");
+      }, 3000);
+    }
+
+    function verifyKey() {
+      const val = (input.value || "").trim().toUpperCase();
+      if (val === REQUIRED_KEY) {
+        unlockedThisBoot = true;
+        registerMode = false;
+        if (alarmTimer) clearTimeout(alarmTimer);
+        el.classList.remove("alarm-active");
+        el.classList.remove("active");
+        const err = document.getElementById("baziAccessError");
+        if (err) err.textContent = "";
+        const setupOverlay = document.getElementById("usernameSetupOverlay");
+        if (setupOverlay) setupOverlay.style.display = "none";
+        const home = document.getElementById("homeScreen");
+        if (home) home.style.display = "flex";
+      } else {
+        input.value = "";
+        input.focus();
+        triggerAlarm();
+      }
+    }
+
+    btn.addEventListener("click", verifyKey);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") verifyKey();
+    });
+    regBtn.addEventListener("click", () => {
+      registerMode = true;
+      unlockedThisBoot = false;
+      if (alarmTimer) clearTimeout(alarmTimer);
+      el.classList.remove("alarm-active");
+      el.classList.remove("active");
+      try {
+        localStorage.removeItem("friendly_username");
+        localStorage.removeItem("username");
+      } catch (_) {}
+      if (typeof window.showFirstTimeSetupScreen === "function") {
+        window.showFirstTimeSetupScreen();
+      }
+      const titleEl = document.getElementById("setupPanelTitle");
+      if (titleEl) titleEl.innerText = "ENTER YOUR NAME :";
+      const inp = document.getElementById("setupUsernameInput");
+      if (inp) {
+        inp.value = "";
+        inp.readOnly = false;
+        inp.removeAttribute("readonly");
+        inp.classList.remove("locked-returning");
+      }
+      const setupOverlay = document.getElementById("usernameSetupOverlay");
+      if (setupOverlay) setupOverlay.style.display = "flex";
+    });
+
+    return el;
+  }
+
+  function syncGate() {
+    if (unlockedThisBoot || registerMode) return;
+    const user = getStoredUsername();
+    if (!user) return;
+
+    const setupOverlay = document.getElementById("usernameSetupOverlay");
+    const titleEl = document.getElementById("setupPanelTitle");
+    if (setupOverlay && titleEl && /WELCOME BACK/i.test(titleEl.textContent || "")) {
+      setupOverlay.style.display = "none";
+    }
+
+    const home = document.getElementById("homeScreen");
+    if (home) home.style.display = "none";
+
+    const overlay = ensureOverlay();
+    const heading = document.getElementById("baziGateHeading");
+    if (heading) {
+      heading.textContent = `Dear ${user} ENTER ACCESS KEY TO ENTER HACKERS WORLD 🌎 !`;
+    }
+    overlay.classList.add("active");
+  }
+
+  document.addEventListener("click", (e) => {
+    const target = e.target;
+    if (!target) return;
+    if (target.id === "setupActionBtn" || (target.closest && target.closest("#setupActionBtn"))) {
+      const titleEl = document.getElementById("setupPanelTitle");
+      const isReturning = Boolean(titleEl && /WELCOME BACK/i.test(titleEl.textContent || ""));
+      if (!isReturning) {
+        registerMode = false;
+        unlockedThisBoot = false;
+        setTimeout(syncGate, 450);
+      }
+    }
+  }, true);
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", syncGate, { once: true });
+  } else {
+    syncGate();
+  }
+
+  const obs = new MutationObserver(syncGate);
+  obs.observe(document.documentElement || document.body, {
+    childList: true,
+    subtree: true,
+    characterData: true
+  });
+  setTimeout(() => {
+    try { obs.disconnect(); } catch (_) {}
+  }, 12000);
+})();
+</script>
 </body>
 </html>
