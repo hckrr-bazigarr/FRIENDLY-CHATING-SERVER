@@ -1,14 +1,15 @@
 package com.bazigarr.friendlychat;
 
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.widget.Toast;
 import android.util.Log;
+import android.widget.Toast;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.Person;
 import androidx.core.app.RemoteInput;
@@ -47,12 +48,12 @@ public class ReplyReceiver extends BroadcastReceiver {
         if (replyText.isEmpty()) return;
 
         final Context appContext = context.getApplicationContext();
-        final String originalSender = intent.getStringExtra(EXTRA_SENDER);
-        final String currentUser = intent.getStringExtra(EXTRA_RECEIVER);
+        final String originalSender = intent.getStringExtra(EXTRA_SENDER) != null ? intent.getStringExtra(EXTRA_SENDER).trim() : "";
+        final String currentUser = intent.getStringExtra(EXTRA_RECEIVER) != null ? intent.getStringExtra(EXTRA_RECEIVER).trim() : "";
         final int notifId = intent.getIntExtra(EXTRA_NOTIF_ID, 1001);
         final String lastIncomingMsg = intent.getStringExtra(EXTRA_LAST_MSG);
 
-        updateNotificationWithReply(appContext, notifId, originalSender, lastIncomingMsg, replyText);
+        updateNotificationWithReply(appContext, notifId, originalSender, currentUser, lastIncomingMsg, replyText);
 
         ioPool.execute(() -> {
             try {
@@ -65,8 +66,8 @@ public class ReplyReceiver extends BroadcastReceiver {
                 conn.setDoOutput(true);
 
                 JSONObject body = new JSONObject();
-                body.put("from", currentUser != null ? currentUser : "");
-                body.put("to", originalSender != null ? originalSender : "");
+                body.put("from", currentUser);
+                body.put("to", originalSender);
                 body.put("text", replyText);
 
                 byte[] raw = body.toString().getBytes(StandardCharsets.UTF_8);
@@ -75,17 +76,13 @@ public class ReplyReceiver extends BroadcastReceiver {
                     os.flush();
                 }
                 int code = conn.getResponseCode();
-                final String msgStatus = "Reply API " + code + " (" + body.optString("from") + "->" + body.optString("to") + ")";
-                Log.d("ReplyReceiver", msgStatus);
-                new Handler(Looper.getMainLooper()).post(() ->
-                    Toast.makeText(appContext, msgStatus, Toast.LENGTH_LONG).show()
-                );
+                Log.d("ReplyReceiver", "Reply API " + code + " (" + currentUser + "->" + originalSender + ")");
                 conn.disconnect();
             } catch (Exception e) {
                 Log.e("ReplyReceiver", "Failed to send push reply", e);
                 final String errMsg = "Reply err: " + e.getMessage();
                 new Handler(Looper.getMainLooper()).post(() ->
-                    Toast.makeText(appContext, errMsg, Toast.LENGTH_LONG).show()
+                    Toast.makeText(appContext, errMsg, Toast.LENGTH_SHORT).show()
                 );
             }
         });
@@ -95,28 +92,37 @@ public class ReplyReceiver extends BroadcastReceiver {
             Context context,
             int notifId,
             String senderName,
+            String receiverName,
             String lastIncomingMsg,
             String replyText
     ) {
         FriendlyMessagingService.ensureNotificationChannel(context);
 
         Person me = new Person.Builder().setName("You").build();
-        Person peer = new Person.Builder()
-                .setName(senderName != null && !senderName.isEmpty() ? senderName : "Friendly Chat")
-                .build();
+        String displaySender = (senderName != null && !senderName.isEmpty()) ? senderName : "Friendly Chat";
+        Person peer = new Person.Builder().setName(displaySender).build();
 
         long now = System.currentTimeMillis();
         NotificationCompat.MessagingStyle style = new NotificationCompat.MessagingStyle(me)
-                .setConversationTitle(senderName != null && !senderName.isEmpty() ? senderName : "Friendly Chat");
+                .setConversationTitle(displaySender);
 
         if (lastIncomingMsg != null && !lastIncomingMsg.isEmpty()) {
             style.addMessage(lastIncomingMsg, now - 1000, peer);
         }
+        // Mark as sent by self (null person => You)
         style.addMessage(replyText, now, (Person) null);
+
+        // Keep contentIntent so tapping the notification ALWAYS auto-opens sender's chat room
+        PendingIntent contentIntent = FriendlyMessagingService.createOpenChatPendingIntent(
+                context,
+                displaySender,
+                notifId + 1
+        );
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, FriendlyMessagingService.CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setStyle(style)
+                .setContentIntent(contentIntent)
                 .setAutoCancel(true)
                 .setPriority(NotificationCompat.PRIORITY_HIGH);
 
