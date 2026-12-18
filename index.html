@@ -547,6 +547,7 @@
         }
 
         .reply-preview-box { background: rgba(255,255,255,0.65); border-left: 4px solid #d81b60; padding: 4px 8px; border-radius: 4px; font-size: 11px; margin-bottom: 4px; color: #444; }
+        .reply-preview-box:empty { display: none !important; }
 
         .message-box { padding: 6px 10px 4px 10px; border-radius: 12px; position: relative; word-wrap: break-word; font-size: 14px; line-height: 18px; color: #111b21; }
         .sent .message-box { background: linear-gradient(135deg, #ff4081 0%, #f50057 100%); color: #ffffff; border-top-right-radius: 0; }
@@ -2752,10 +2753,17 @@
             receiver: msg.receiver || '',
             text,
             image: isDeletedFlag ? '' : (msg.image || ''),
-            replyTo: msg.replyTo ? {
-                user: msg.replyTo.sender || msg.replyTo.user || '',
-                text: msg.replyTo.text || (msg.replyTo.hasImage ? 'Photo' : '')
-            } : null,
+            replyTo: (function(rt) {
+                if (!rt || typeof rt !== 'object') return null;
+                const clean = (v) => {
+                    const s = String(v ?? '').trim();
+                    if (!s || /^(null|undefined)$/i.test(s) || /^[:\s\-–—|]+$/.test(s)) return '';
+                    return s;
+                };
+                const u = clean(rt.sender || rt.user);
+                const t = clean(rt.text) || (rt.hasImage ? 'Photo' : '');
+                return (u || t) ? { user: u, text: t } : null;
+            })(msg.replyTo),
             edited: Boolean(msg.edited),
             status,
             reactions: reactionsObj,
@@ -3168,8 +3176,13 @@
         }
 
         const timeString = formatTime(data.timestamp);
-        const replyUser = String((data.replyTo && data.replyTo.user) || '').trim();
-        const replyText = String((data.replyTo && data.replyTo.text) || '').trim();
+        const cleanReplyVal = (v) => {
+            const s = String(v ?? '').trim();
+            if (!s || /^(null|undefined)$/i.test(s) || /^[:\s\-–—|]+$/.test(s)) return '';
+            return s;
+        };
+        const replyUser = cleanReplyVal(data.replyTo && data.replyTo.user);
+        const replyText = cleanReplyVal(data.replyTo && data.replyTo.text);
         const replyHTML = (replyUser || replyText)
             ? `<div class="reply-preview-box">${replyUser ? `<strong>${replyUser}</strong>` : ''}${(replyUser && replyText) ? ': ' : ''}${replyText}</div>`
             : '';
