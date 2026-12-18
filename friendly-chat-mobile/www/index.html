@@ -3168,7 +3168,11 @@
         }
 
         const timeString = formatTime(data.timestamp);
-        const replyHTML = data.replyTo ? `<div class="reply-preview-box"><strong>${data.replyTo.user}</strong>: ${data.replyTo.text}</div>` : '';
+        const replyUser = String((data.replyTo && data.replyTo.user) || '').trim();
+        const replyText = String((data.replyTo && data.replyTo.text) || '').trim();
+        const replyHTML = (replyUser || replyText)
+            ? `<div class="reply-preview-box">${replyUser ? `<strong>${replyUser}</strong>` : ''}${(replyUser && replyText) ? ': ' : ''}${replyText}</div>`
+            : '';
         const isDeleted = data.text === '🚫 This message was deleted';
 
         let actionsHTML = '';
