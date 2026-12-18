@@ -6975,5 +6975,48 @@ body.bazi-chat-open #installBanner {
   window.addEventListener("load", enforce);
 })();
 </script>
+<script id="bazi-keyboard-dismiss-fix">
+(function () {
+  function dismissKeyboard(inp) {
+    if (!inp) return;
+    try {
+      const sel = window.getSelection && window.getSelection();
+      if (sel && sel.removeAllRanges) sel.removeAllRanges();
+    } catch (_) {}
+    try { inp.blur(); } catch (_) {}
+    requestAnimationFrame(() => {
+      try { inp.blur(); } catch (_) {}
+      if (document.activeElement === inp && document.activeElement.blur) {
+        try { document.activeElement.blur(); } catch (_) {}
+      }
+    });
+  }
+
+  function findChatInput() {
+    return (
+      document.getElementById("messageInput") ||
+      document.getElementById("chatInput") ||
+      document.querySelector('input[placeholder*="message" i], textarea[placeholder*="message" i]')
+    );
+  }
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Enter" || e.shiftKey) return;
+    const inp = findChatInput();
+    if (!inp || document.activeElement !== inp) return;
+    setTimeout(() => dismissKeyboard(inp), 30);
+  }, true);
+
+  document.addEventListener("click", function (e) {
+    const btn = e.target && e.target.closest && e.target.closest(
+      '#sendBtn, .send-btn, button[aria-label*="send" i], button[type="submit"]'
+    );
+    if (!btn) return;
+    const inp = findChatInput();
+    if (!inp) return;
+    setTimeout(() => dismissKeyboard(inp), 30);
+  }, true);
+})();
+</script>
 </body>
 </html>
