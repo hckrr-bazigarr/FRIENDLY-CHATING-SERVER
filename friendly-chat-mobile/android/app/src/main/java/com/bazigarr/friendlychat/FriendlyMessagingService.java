@@ -54,7 +54,11 @@ public class FriendlyMessagingService extends FirebaseMessagingService {
     public static PendingIntent createOpenChatPendingIntent(Context context, String sender, int requestCode) {
         Intent openAppIntent = new Intent(context, MainActivity.class);
         openAppIntent.setAction("com.bazigarr.friendlychat.OPEN_CHAT_" + (sender != null ? sender.trim().toLowerCase() : "default"));
-        openAppIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+        openAppIntent.addFlags(
+                Intent.FLAG_ACTIVITY_CLEAR_TOP |
+                Intent.FLAG_ACTIVITY_SINGLE_TOP |
+                Intent.FLAG_ACTIVITY_NEW_TASK
+        );
         if (sender != null && !sender.trim().isEmpty()) {
             openAppIntent.putExtra("open_chat_user", sender.trim());
         }
