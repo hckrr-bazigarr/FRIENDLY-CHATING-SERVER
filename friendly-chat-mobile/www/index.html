@@ -524,7 +524,7 @@
             -webkit-user-select: none;
             will-change: transform;
         }
-        .message-wrapper.sent { align-self: flex-end; }
+        .message-wrapper.sent { align-self: flex-end !important; margin-left: auto !important; }
         .message-wrapper.received { align-self: flex-start; }
         .swipe-reply-badge {
             position: absolute;
@@ -2236,8 +2236,9 @@
     }
 
     function consumePendingPushNavigation() {
-        if (!pendingOpenSenderFromPush) return;
-        const target = pendingOpenSenderFromPush;
+        const target = String(window.__pendingOpenChatUser || pendingOpenSenderFromPush || '').trim();
+        if (!target || !myUsername) return;
+        window.__pendingOpenChatUser = null;
         pendingOpenSenderFromPush = '';
         if (typeof openPrivateChat === 'function') {
             setTimeout(() => openPrivateChat(target), 250);
@@ -6242,5 +6243,42 @@
         }
     });
 </script>
+
+<script>
+(function() {
+    function syncMessageAlignmentInChat() {
+        const me = String((typeof myUsername !== 'undefined' && myUsername) || localStorage.getItem('friendly_chat_username') || '').trim().toLowerCase();
+        if (!me) return;
+        document.querySelectorAll('#chatBox .message-wrapper').forEach((el) => {
+            const sender = String(el.dataset.sender || '').trim().toLowerCase();
+            if (!sender) return;
+            if (sender === me) {
+                el.classList.remove('received');
+                el.classList.add('sent');
+            } else {
+                el.classList.remove('sent');
+                el.classList.add('received');
+            }
+        });
+    }
+    window.syncMessageAlignmentInChat = syncMessageAlignmentInChat;
+
+    const origOpen = window.openPrivateChat;
+    if (typeof origOpen === 'function') {
+        window.openPrivateChat = function(partnerUsername) {
+            const res = origOpen.apply(this, arguments);
+            setTimeout(syncMessageAlignmentInChat, 200);
+            setTimeout(syncMessageAlignmentInChat, 700);
+            return res;
+        };
+    }
+
+    const chatBox = document.getElementById('chatBox');
+    if (chatBox && typeof MutationObserver !== 'undefined') {
+        new MutationObserver(() => syncMessageAlignmentInChat()).observe(chatBox, { childList: true, subtree: false });
+    }
+})();
+</script>
+
 </body>
 </html>
