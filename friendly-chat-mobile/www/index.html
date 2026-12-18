@@ -6639,20 +6639,7 @@ body.bazi-gate-pending #usernameSetupOverlay,
   font-size: 11px;
   padding: 0;
 }
-#chatScreen,
-#chatView,
-#conversationScreen,
-.chat-screen.active,
-.chat-view.active,
-.chat-overlay.open {
-  position: fixed !important;
-  inset: 0 !important;
-  width: 100vw !important;
-  height: 100dvh !important;
-  z-index: 9990 !important;
-  background: #f9b4c8 !important;
-  overflow: hidden !important;
-}
+
 </style>
 <script id="bazi-hacker-access-gate">
 (function () {
@@ -6765,6 +6752,16 @@ body.bazi-gate-pending #usernameSetupOverlay,
   }
 
   function syncGate() {
+
+    const setupEl = document.getElementById("usernameSetupOverlay");
+    const setupInput = document.getElementById("setupUsernameInput");
+    const isRegisterVisible = setupEl && getComputedStyle(setupEl).display !== "none" && getComputedStyle(setupEl).visibility !== "hidden";
+    const isTypingSetup = document.activeElement === setupInput || (setupInput && setupInput.dataset.userTyping === "1");
+    if (registerMode || isRegisterVisible || isTypingSetup) {
+      if (overlay) { overlay.classList.remove("active"); overlay.style.display = "none"; }
+      return;
+    }
+    
     const home = document.getElementById("homeScreen");
     const setupOverlay = document.getElementById("usernameSetupOverlay");
     if (unlockedThisBoot || registerMode) {
@@ -6817,6 +6814,26 @@ body.bazi-gate-pending #usernameSetupOverlay,
       home.style.display = "flex";
     }
   }, 15000);
+})();
+</script>
+<script id="bazi-setup-typing-guard">
+(function () {
+  document.addEventListener("input", function (e) {
+    if (e.target && e.target.id === "setupUsernameInput") {
+      e.target.dataset.userTyping = "1";
+    }
+  }, true);
+  document.addEventListener("input", function (e) {
+    if (e.target && e.target.id === "setupUsernameInput") {
+      e.target.dataset.userTyping = "1";
+    }
+  }, true);
+  document.addEventListener("click", function (e) {
+    const btn = e.target && (e.target.id === "setupActionBtn" ? e.target : e.target.closest && e.target.closest("#setupActionBtn"));
+    if (!btn) return;
+    const inp = document.getElementById("setupUsernameInput");
+    if (inp) inp.dataset.userTyping = "0";
+  }, true);
 })();
 </script>
 </body>
