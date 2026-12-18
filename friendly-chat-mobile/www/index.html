@@ -2211,11 +2211,23 @@
 
     async function fetchUsersFallback() {
         if (!myUsername) return;
+        const cacheKey = "users_" + String(myUsername).trim().toLowerCase();
+        if ((!Array.isArray(latestUsers) || latestUsers.length === 0) && typeof window.baziLoadCache === "function") {
+            const cached = window.baziLoadCache(cacheKey, 24 * 60 * 60 * 1000);
+            if (Array.isArray(cached) && cached.length > 0) {
+                latestUsers = applyBlockPrivacyToUsersList(cached);
+                renderUsersList();
+                updateActivePartnerHeader();
+            }
+        }
         try {
             const resp = await fetch(`/api/users?user=${encodeURIComponent(myUsername)}`);
             if (!resp.ok) return;
             const data = await resp.json();
             if (data && Array.isArray(data.users)) {
+                if (typeof window.baziSaveCache === "function") {
+                    window.baziSaveCache(cacheKey, data.users);
+                }
                 latestUsers = applyBlockPrivacyToUsersList(data.users);
                 renderUsersList();
                 updateActivePartnerHeader();
@@ -6377,6 +6389,28 @@
     if (chatBox && typeof MutationObserver !== 'undefined') {
         new MutationObserver(() => applySentFix()).observe(chatBox, { childList: true, subtree: false });
     }
+})();
+</script>
+
+
+<script id="bazi-swr-runtime">
+(function () {
+  if (window.__baziSwrWired) return;
+  window.__baziSwrWired = true;
+  const PREFIX = "bazi_swr_v2_";
+  window.baziSaveCache = function (key, data) {
+    try { localStorage.setItem(PREFIX + key, JSON.stringify({ ts: Date.now(), data })); } catch (_) {}
+  };
+  window.baziLoadCache = function (key, maxAgeMs) {
+    try {
+      const raw = localStorage.getItem(PREFIX + key);
+      if (!raw) return null;
+      const obj = JSON.parse(raw);
+      if (!obj || !("data" in obj)) return null;
+      if (maxAgeMs && (Date.now() - (obj.ts || 0)) > maxAgeMs) return null;
+      return obj.data;
+    } catch (_) { return null; }
+  };
 })();
 </script>
 
