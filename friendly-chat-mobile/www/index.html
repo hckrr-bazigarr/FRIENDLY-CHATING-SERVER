@@ -6280,5 +6280,87 @@
 })();
 </script>
 
+
+<script>
+(function() {
+    const USERS_CACHE_KEY = 'friendly_cached_users_v1';
+    const MSG_CACHE_PREFIX = 'friendly_cached_msgs_v1_';
+
+    function getMeLower() {
+        return String((typeof myUsername !== 'undefined' && myUsername) || localStorage.getItem('friendly_chat_username') || '').trim().toLowerCase();
+    }
+
+    function applySentFix() {
+        const me = getMeLower();
+        if (!me) return;
+        document.querySelectorAll('#chatBox .message-wrapper').forEach((el) => {
+            const sender = String(el.dataset.sender || '').trim().toLowerCase();
+            if (!sender) return;
+            const isSent = sender === me;
+            el.classList.toggle('sent', isSent);
+            el.classList.toggle('received', !isSent);
+            el.style.alignSelf = isSent ? 'flex-end' : 'flex-start';
+            el.style.marginLeft = isSent ? 'auto' : '0';
+            el.style.marginRight = isSent ? '0' : 'auto';
+        });
+    }
+    window.syncMessageAlignmentInChat = applySentFix;
+
+    // Instant cache for users list
+    const origRenderUsers = window.renderUsersList;
+    if (typeof origRenderUsers === 'function') {
+        window.renderUsersList = function(users) {
+            try {
+                if (Array.isArray(users) && users.length) {
+                    localStorage.setItem(USERS_CACHE_KEY, JSON.stringify(users.slice(0, 100)));
+                }
+            } catch (e) {}
+            const res = origRenderUsers.apply(this, arguments);
+            const target = String(window.__pendingOpenChatUser || '').trim();
+            if (target && typeof window.openPrivateChat === 'function') {
+                window.__pendingOpenChatUser = null;
+                setTimeout(() => window.openPrivateChat(target), 120);
+            }
+            return res;
+        };
+    }
+
+    // Instant cache for room messages + immediate sent alignment
+    const origRenderRoom = window.renderInitialRoomMessages;
+    if (typeof origRenderRoom === 'function') {
+        window.renderInitialRoomMessages = function(msgs, hasMore) {
+            try {
+                if (typeof activeRoomId === 'string' && activeRoomId && Array.isArray(msgs)) {
+                    localStorage.setItem(MSG_CACHE_PREFIX + activeRoomId, JSON.stringify(msgs.slice(-80)));
+                }
+            } catch (e) {}
+            const res = origRenderRoom.apply(this, arguments);
+            applySentFix();
+            return res;
+        };
+    }
+
+    // Hydrate cached users immediately on load
+    window.addEventListener('DOMContentLoaded', () => {
+        try {
+            const cachedUsers = JSON.parse(localStorage.getItem(USERS_CACHE_KEY) || '[]');
+            if (Array.isArray(cachedUsers) && cachedUsers.length && typeof window.renderUsersList === 'function') {
+                setTimeout(() => {
+                    const listEl = document.getElementById('usersList');
+                    if (listEl && (!listEl.children || listEl.children.length === 0)) {
+                        window.renderUsersList(cachedUsers);
+                    }
+                }, 80);
+            }
+        } catch (e) {}
+    });
+
+    const chatBox = document.getElementById('chatBox');
+    if (chatBox && typeof MutationObserver !== 'undefined') {
+        new MutationObserver(() => applySentFix()).observe(chatBox, { childList: true, subtree: false });
+    }
+})();
+</script>
+
 </body>
 </html>
