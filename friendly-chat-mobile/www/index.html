@@ -6623,13 +6623,7 @@
   let registerMode = false;
 
   function getStoredUsername() {
-    const keys = [
-      "friendly_username",
-      "username",
-      "bazi_username",
-      "currentUser",
-      "savedUsername"
-    ];
+    const keys = ["friendly_username", "username", "bazi_username", "currentUser", "savedUsername"];
     for (const k of keys) {
       try {
         const v = (localStorage.getItem(k) || "").trim();
@@ -6637,15 +6631,17 @@
       } catch (_) {}
     }
     const inp = document.getElementById("setupUsernameInput");
-    if (inp && inp.value && inp.value.trim()) return inp.value.trim();
-    return "";
+    return inp && inp.value ? inp.value.trim() : "";
   }
 
   function ensureOverlay() {
     let el = document.getElementById("baziAccessGateOverlay");
     if (el) return el;
+    const parent = document.body || document.documentElement;
+    if (!parent) return null;
     el = document.createElement("div");
     el.id = "baziAccessGateOverlay";
+    el.style.zIndex = "2147483647";
     el.innerHTML = `
       <div class="bazi-gate-card" role="dialog" aria-modal="true">
         <div class="bazi-gate-topbar">
@@ -6666,7 +6662,7 @@
         </div>
       </div>
     `;
-    document.body.appendChild(el);
+    parent.appendChild(el);
 
     const input = document.getElementById("baziAccessKeyInput");
     const btn = document.getElementById("baziAccessUnlockBtn");
@@ -6679,9 +6675,7 @@
       void el.offsetWidth;
       el.classList.add("alarm-active");
       if (alarmTimer) clearTimeout(alarmTimer);
-      alarmTimer = setTimeout(() => {
-        el.classList.remove("alarm-active");
-      }, 3000);
+      alarmTimer = setTimeout(() => el.classList.remove("alarm-active"), 3000);
     }
 
     function verifyKey() {
@@ -6690,8 +6684,8 @@
         unlockedThisBoot = true;
         registerMode = false;
         if (alarmTimer) clearTimeout(alarmTimer);
-        el.classList.remove("alarm-active");
-        el.classList.remove("active");
+        el.classList.remove("alarm-active", "active");
+        el.style.display = "none";
         const err = document.getElementById("baziAccessError");
         if (err) err.textContent = "";
         const setupOverlay = document.getElementById("usernameSetupOverlay");
@@ -6706,89 +6700,67 @@
     }
 
     btn.addEventListener("click", verifyKey);
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") verifyKey();
-    });
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") verifyKey(); });
     regBtn.addEventListener("click", () => {
       registerMode = true;
       unlockedThisBoot = false;
       if (alarmTimer) clearTimeout(alarmTimer);
-      el.classList.remove("alarm-active");
-      el.classList.remove("active");
+      el.classList.remove("alarm-active", "active");
+      el.style.display = "none";
       try {
         localStorage.removeItem("friendly_username");
         localStorage.removeItem("username");
       } catch (_) {}
-      if (typeof window.showFirstTimeSetupScreen === "function") {
-        window.showFirstTimeSetupScreen();
-      }
-      const titleEl = document.getElementById("setupPanelTitle");
-      if (titleEl) titleEl.innerText = "ENTER YOUR NAME :";
-      const inp = document.getElementById("setupUsernameInput");
-      if (inp) {
-        inp.value = "";
-        inp.readOnly = false;
-        inp.removeAttribute("readonly");
-        inp.classList.remove("locked-returning");
-      }
+      if (typeof window.showFirstTimeSetupScreen === "function") window.showFirstTimeSetupScreen();
       const setupOverlay = document.getElementById("usernameSetupOverlay");
       if (setupOverlay) setupOverlay.style.display = "flex";
     });
-
     return el;
   }
 
   function syncGate() {
-    if (unlockedThisBoot || registerMode) return;
+    const home = document.getElementById("homeScreen");
+    const setupOverlay = document.getElementById("usernameSetupOverlay");
+    if (unlockedThisBoot || registerMode) {
+      if (home && home.style.display === "none") home.style.display = "flex";
+      return;
+    }
     const user = getStoredUsername();
     if (!user) return;
-
-    const setupOverlay = document.getElementById("usernameSetupOverlay");
-    const titleEl = document.getElementById("setupPanelTitle");
-    if (setupOverlay && titleEl && /WELCOME BACK/i.test(titleEl.textContent || "")) {
-      setupOverlay.style.display = "none";
-    }
-
-    const home = document.getElementById("homeScreen");
+    if (setupOverlay) setupOverlay.style.display = "none";
     if (home) home.style.display = "none";
-
     const overlay = ensureOverlay();
-    const heading = document.getElementById("baziGateHeading");
-    if (heading) {
-      heading.textContent = `Dear ${user} ENTER ACCESS KEY TO ENTER HACKERS WORLD 🌎 !`;
+    if (!overlay) {
+      if (home) home.style.display = "flex";
+      return;
     }
+    const heading = document.getElementById("baziGateHeading");
+    if (heading) heading.textContent = `Dear ${user} ENTER ACCESS KEY TO ENTER HACKERS WORLD 🌎 !`;
+    overlay.style.display = "flex";
     overlay.classList.add("active");
   }
 
   document.addEventListener("click", (e) => {
-    const target = e.target;
-    if (!target) return;
-    if (target.id === "setupActionBtn" || (target.closest && target.closest("#setupActionBtn"))) {
-      const titleEl = document.getElementById("setupPanelTitle");
-      const isReturning = Boolean(titleEl && /WELCOME BACK/i.test(titleEl.textContent || ""));
-      if (!isReturning) {
-        registerMode = false;
-        unlockedThisBoot = false;
-        setTimeout(syncGate, 450);
-      }
+    const t = e.target && (e.target.id === "setupActionBtn" ? e.target : e.target.closest && e.target.closest("#setupActionBtn"));
+    if (!t) return;
+    const titleEl = document.getElementById("setupPanelTitle");
+    const isReturning = Boolean(titleEl && /WELCOME BACK/i.test(titleEl.textContent || ""));
+    if (!isReturning) {
+      registerMode = false;
+      unlockedThisBoot = false;
+      setTimeout(syncGate, 500);
     }
   }, true);
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", syncGate, { once: true });
-  } else {
-    syncGate();
-  }
-
-  const obs = new MutationObserver(syncGate);
-  obs.observe(document.documentElement || document.body, {
-    childList: true,
-    subtree: true,
-    characterData: true
-  });
+  window.addEventListener("load", () => setTimeout(syncGate, 100));
+  setInterval(syncGate, 800);
   setTimeout(() => {
-    try { obs.disconnect(); } catch (_) {}
-  }, 12000);
+    const el = document.getElementById("baziAccessGateOverlay");
+    const home = document.getElementById("homeScreen");
+    if ((!el || !el.classList.contains("active")) && home && home.style.display === "none") {
+      home.style.display = "flex";
+    }
+  }, 4000);
 })();
 </script>
 </body>
