@@ -2396,6 +2396,17 @@ io.on('connection', (socket) => {
 
 (async () => {
   await initDatabase();
+  server.keepAliveTimeout = 65000;
+  server.headersTimeout = 66000;
+  if (!process.__baziCrashGuardsAttached) {
+    process.__baziCrashGuardsAttached = true;
+    process.on('unhandledRejection', (err) => {
+      console.error('unhandledRejection:', err);
+    });
+    process.on('uncaughtException', (err) => {
+      console.error('uncaughtException:', err);
+    });
+  }
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on port ${PORT}`);
   });
