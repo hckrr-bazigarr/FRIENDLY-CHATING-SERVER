@@ -6793,5 +6793,57 @@ body.bazi-gate-pending #usernameSetupOverlay {
   white-space: pre-line !important;
 }
 </style>
+<style id="bazi-chat-drawer-and-flash-fix">
+html.bazi-gate-pending #usernameSetupOverlay,
+body.bazi-gate-pending #usernameSetupOverlay,
+#baziAccessGateOverlay.active ~ #usernameSetupOverlay {
+  display: none !important;
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+#chatScreen,
+#chatView,
+#conversationScreen,
+.chat-screen.active,
+.chat-view.active,
+.chat-overlay.open {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100dvh !important;
+  z-index: 9990 !important;
+  background: #f9b4c8 !important;
+  overflow: hidden !important;
+}
+</style>
+<script id="bazi-chat-drawer-and-flash-guard">
+(function () {
+  function hardenGate() {
+    const inp = document.getElementById("baziAccessKeyInput");
+    if (inp) {
+      inp.setAttribute("type", "text");
+      inp.setAttribute("autocomplete", "off");
+      inp.setAttribute("autocorrect", "off");
+      inp.setAttribute("autocapitalize", "characters");
+      inp.setAttribute("spellcheck", "false");
+      inp.style.webkitTextSecurity = "disc";
+    }
+    const gate = document.getElementById("baziAccessGateOverlay");
+    const setup = document.getElementById("usernameSetupOverlay");
+    if (gate && gate.classList.contains("active") && setup) {
+      setup.style.setProperty("display", "none", "important");
+    }
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", hardenGate, { once: true });
+  } else {
+    hardenGate();
+  }
+  const mo = new MutationObserver(hardenGate);
+  mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true });
+  setTimeout(() => { try { mo.disconnect(); } catch (_) {} }, 15000);
+})();
+</script>
 </body>
 </html>
