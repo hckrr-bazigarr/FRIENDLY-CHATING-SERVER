@@ -1755,7 +1755,7 @@
     if (hasUser) {
       document.documentElement.classList.add("bazi-gate-pending");
     }
-  } catch (_) {}
+  } catch (e) { console.error("older_msg_err", e); }
 })();
 </script>
 <script id="bazi-instant-gate-guard">
@@ -3011,8 +3011,8 @@
         lastRenderedDate = localLastDate;
         chatBox.insertBefore(frag, typingIndicator);
         if (hasMoreOlderMessages && loadOlderIndicator) {
-            loadOlderIndicator.style.display = 'none';
-            loadOlderIndicator.textContent = '';
+            loadOlderIndicator.style.display = 'block';
+            loadOlderIndicator.textContent = 'Loading older messages...';
         }
     }
 
@@ -3041,7 +3041,7 @@
                     userA: myUsername,
                     userB: activePartner,
                     beforeId: oldestRenderedMsgId,
-                    limit: 40
+                    limit: 15
                 }, (res) => {
                     if (!settled) {
                         settled = true;
@@ -3081,7 +3081,7 @@
 });
                 }
                 hasMoreOlderMessages = Boolean(resp.hasMore);
-            } else {
+            } else if (!resp || !resp.timeout) {
                 hasMoreOlderMessages = false;
             }
         } catch (_) {
