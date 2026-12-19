@@ -6945,6 +6945,9 @@ body.bazi-chat-open #installBanner {
       el.classList.remove("alarm-active", "active");
       document.documentElement.classList.remove("bazi-gate-locked");
       if (document.body) document.body.classList.remove("bazi-gate-locked", "bazi-gate-active");
+      document.documentElement.classList.remove("bazi-gate-pending", "bazi-gate-active");
+      if (document.body) document.body.classList.remove("bazi-gate-pending");
+      if (typeof el !== "undefined" && el) { el.style.display = "none"; el.style.pointerEvents = "none"; }
 
       const setup = document.getElementById("usernameSetupOverlay");
       if (setup) setup.style.display = "none";
