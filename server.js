@@ -1616,13 +1616,47 @@ app.get('/api/admin/overview', requireAdminAuth, async (req, res) => {
       recentMessages = memMessages.slice(-60).reverse();
     }
 
-    const sanitizedUsers = users.map(u => {
-      const s = sanitizePublicUser(u);
-      return {
-        ...s,
-        blockedUsersCount: Array.isArray(s.blockedUsers) ? s.blockedUsers.length : 0
+      const msgCountByUser = new Map();
+      const addCount = (rawName, delta) => {
+        const key = normalizeUserKey(rawName || '');
+        if (!key || !delta) return;
+        msgCountByUser.set(key, (msgCountByUser.get(key) || 0) + delta);
       };
-    });
+
+      if (useMongo && Message) {
+        const agg = await Message.aggregate([
+          {
+            $project: {
+              sender: { $toLower: { $trim: { input: { $ifNull: ['$sender', ''] } } } },
+              receiver: { $toLower: { $trim: { input: { $ifNull: ['$receiver', ''] } } } }
+            }
+          },
+          {
+            $facet: {
+              sent: [{ $match: { sender: { $ne: '' } } }, { $group: { _id: '$sender', c: { $sum: 1 } } }],
+              recv: [{ $match: { receiver: { $ne: '' } } }, { $group: { _id: '$receiver', c: { $sum: 1 } } }]
+            }
+          }
+        ]);
+        const bucket = agg[0] || {};
+        for (const row of (bucket.sent || [])) addCount(row._id, row.c);
+        for (const row of (bucket.recv || [])) addCount(row._id, row.c);
+      } else {
+        for (const m of memMessages) {
+          addCount(m.sender, 1);
+          addCount(m.receiver, 1);
+        }
+      }
+
+      const sanitizedUsers = users.map(u => {
+        const s = sanitizePublicUser(u);
+        const key = normalizeUserKey(s.username || u.username || '');
+        return {
+          ...s,
+          messageCount: msgCountByUser.get(key) || 0,
+          blockedUsersCount: Array.isArray(s.blockedUsers) ? s.blockedUsers.length : 0
+        };
+      });
 
     res.json({
       ok: true,
