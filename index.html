@@ -4125,6 +4125,12 @@
 
     function scrollToBottom() {
         chatBox.scrollTop = chatBox.scrollHeight;
+        requestAnimationFrame(() => {
+          chatBox.scrollTop = chatBox.scrollHeight;
+          chatBox.querySelectorAll('img').forEach(img => {
+            if (!img.complete) img.addEventListener('load', () => { chatBox.scrollTop = chatBox.scrollHeight; }, { once: true });
+          });
+        });
     }
 
     // ==================== CALLING, VIDEO & RINGTONE SYSTEM ====================
