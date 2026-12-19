@@ -2862,11 +2862,11 @@
         }
 
         const rawText = msg.text || '';
-        const isDeletedFlag = Boolean(msg.deletedForEveryone) || rawText === '🚫 This message was deleted' || rawText === 'This message was deleted';
+        const isDeletedFlag = Boolean(msg.deletedForEveryone) || rawText === '🚫 This msg was deleted 🚫' || rawText === 'This msg was deleted 🚫';
         const meKey = String((typeof myUsername !== 'undefined' && myUsername) || '').trim().toLowerCase();
         const delForUsers = Array.isArray(msg.deletedForUsers) ? msg.deletedForUsers.map(x => String(x).toLowerCase()) : [];
         if (meKey && delForUsers.includes(meKey)) return null;
-        const text = isDeletedFlag ? '🚫 This message was deleted' : rawText;
+        const text = isDeletedFlag ? '🚫 This msg was deleted 🚫' : rawText;
 
         return {
             id: (msg._id || msg.id || '').toString(),
@@ -2973,8 +2973,8 @@
         lastRenderedDate = localLastDate;
         chatBox.insertBefore(frag, typingIndicator);
         if (hasMoreOlderMessages && loadOlderIndicator) {
-            loadOlderIndicator.style.display = 'block';
-            loadOlderIndicator.textContent = '↑ Scroll up for older messages';
+            loadOlderIndicator.style.display = 'none';
+            loadOlderIndicator.textContent = '';
         }
     }
 
@@ -2984,8 +2984,8 @@
         }
         isLoadingOlderMessages = true;
         if (loadOlderIndicator) {
-            loadOlderIndicator.style.display = 'block';
-            loadOlderIndicator.textContent = 'Loading older messages...';
+            loadOlderIndicator.style.display = 'none';
+            loadOlderIndicator.textContent = '';
         }
         const prevScrollHeight = chatBox.scrollHeight;
         const prevScrollTop = chatBox.scrollTop;
@@ -3051,8 +3051,8 @@
             isLoadingOlderMessages = false;
             if (loadOlderIndicator) {
                 if (hasMoreOlderMessages) {
-                    loadOlderIndicator.style.display = 'block';
-                    loadOlderIndicator.textContent = '↑ Scroll up for older messages';
+                    loadOlderIndicator.style.display = 'none';
+                    loadOlderIndicator.textContent = '';
                 } else {
                     loadOlderIndicator.style.display = 'none';
                 }
@@ -3115,8 +3115,8 @@
             renderInitialRoomMessages(__cachedOpenMsgs, true);
             scrollToBottom();
         } else if (loadOlderIndicator) {
-            loadOlderIndicator.style.display = 'block';
-            loadOlderIndicator.textContent = 'Loading messages...';
+            loadOlderIndicator.style.display = 'none';
+            loadOlderIndicator.textContent = '';
         }
 
         const pLower = (partnerUsername || '').trim().toLowerCase();
@@ -3246,7 +3246,7 @@
         messageTextStore.set(msg.id, msg.text || '');
 
         const content = msgEl.querySelector('.msg-content');
-        if (msg.text === '🚫 This message was deleted') {
+        if (msg.text === '🚫 This msg was deleted 🚫') {
             msgEl.querySelectorAll('img').forEach((imgEl) => {
                 const parentDiv = imgEl.parentElement;
                 if (
@@ -3263,7 +3263,7 @@
             });
             const msgBox = msgEl.querySelector('.message-box');
             if (content) {
-                content.innerText = '🚫 This message was deleted';
+                content.innerText = '🚫 This msg was deleted 🚫';
                 content.style.fontStyle = 'italic';
                 content.style.color = '#777';
             } else if (msgBox) {
@@ -3271,7 +3271,7 @@
                 span.className = 'msg-content';
                 span.style.fontStyle = 'italic';
                 span.style.color = '#777';
-                span.innerText = '🚫 This message was deleted';
+                span.innerText = '🚫 This msg was deleted 🚫';
                 const meta = msgBox.querySelector('.msg-meta');
                 if (meta) msgBox.insertBefore(span, meta);
                 else msgBox.appendChild(span);
@@ -3347,7 +3347,7 @@
         const replyHTML = (replyUser || replyText)
             ? `<div class="reply-preview-box">${replyUser ? `<strong>${replyUser}</strong>` : ''}${(replyUser && replyText) ? ': ' : ''}${replyText}</div>`
             : '';
-        const isDeleted = data.text === '🚫 This message was deleted';
+        const isDeleted = data.text === '🚫 This msg was deleted 🚫';
 
         let actionsHTML = '';
         if (!isDeleted) {
@@ -3377,7 +3377,7 @@
         }
 
         const imageHTML = data.image ? `<div style="margin-bottom: 4px;"><img src="${data.image}" style="max-width: 100%; border-radius: 8px; max-height: 250px; object-fit: cover; display: block;" /></div>` : '';
-        const textHTML = (data.text || isDeleted) ? `<span class="msg-content" style="${isDeleted ? 'font-style: italic; color: #777;' : ''}">${isDeleted ? '🚫 This message was deleted' : data.text}</span>` : '';
+        const textHTML = (data.text || isDeleted) ? `<span class="msg-content" style="${isDeleted ? 'font-style: italic; color: #777;' : ''}">${isDeleted ? '🚫 This msg was deleted 🚫' : data.text}</span>` : '';
 
         wrapper.innerHTML = `
             ${actionsHTML}
@@ -3962,15 +3962,15 @@
             const box = el.querySelector('.message-box') || el;
             const content = el.querySelector('.msg-content');
             if (content) {
-                content.textContent = 'This message was deleted';
+                content.textContent = 'This msg was deleted 🚫';
                 content.style.fontStyle = 'italic';
                 content.style.opacity = '0.85';
             } else if (box) {
                 const timeEl = box.querySelector('.msg-time, .time, .meta');
-                box.innerHTML = '<div class="msg-content" style="font-style:italic;opacity:0.85;">This message was deleted</div>';
+                box.innerHTML = '<div class="msg-content" style="font-style:italic;opacity:0.85;">This msg was deleted 🚫</div>';
                 if (timeEl) box.appendChild(timeEl);
             }
-            if (typeof messageTextStore !== 'undefined') messageTextStore.set(targetId, 'This message was deleted');
+            if (typeof messageTextStore !== 'undefined') messageTextStore.set(targetId, 'This msg was deleted 🚫');
         }
 
         const payload = { messageId: targetId, requester: myUsername };
@@ -7332,7 +7332,7 @@ body.bazi-chat-open #installBanner {
 
 <script>
 (function() {
-  const DEL_TEXT = 'This message was deleted';
+  const DEL_TEXT = 'This msg was deleted 🚫';
   function cleanDeletedBubbles(root = document) {
     root.querySelectorAll('.message, .msg-row, .message-box').forEach(el => {
       const hits = Array.from(el.querySelectorAll('*')).filter(n =>
@@ -7415,7 +7415,7 @@ body.bazi-chat-open #installBanner {
     el.querySelectorAll('img, .msg-image, .chat-image, video').forEach(n => n.remove());
     const content = el.querySelector('.msg-content');
     if (content) {
-      content.textContent = 'This message was deleted';
+      content.textContent = 'This msg was deleted 🚫';
       content.style.fontStyle = 'italic';
       content.style.opacity = '0.85';
     }
@@ -7476,7 +7476,7 @@ body.bazi-chat-open #installBanner {
       el.querySelectorAll('img, .msg-image, .chat-image, video').forEach(n => n.remove());
       const content = el.querySelector('.msg-content');
       if (content && !/this message was deleted/i.test(content.textContent || '')) {
-        content.textContent = 'This message was deleted';
+        content.textContent = 'This msg was deleted 🚫';
         content.style.fontStyle = 'italic';
         content.style.opacity = '0.85';
       }
@@ -7613,7 +7613,7 @@ body.bazi-chat-open #installBanner {
     el.querySelectorAll('img, video, .msg-image, .chat-image').forEach(n => n.remove());
     const content = el.querySelector('.msg-content, .msg-text, .bubble-text');
     if (content) {
-      content.textContent = 'This message was deleted';
+      content.textContent = 'This msg was deleted 🚫';
       content.style.fontStyle = 'italic';
       content.style.opacity = '0.85';
     }
