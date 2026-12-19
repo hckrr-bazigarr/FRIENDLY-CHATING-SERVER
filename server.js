@@ -2346,7 +2346,7 @@ io.on('connection', (socket) => {
       }
       const roomId = makeRoomId(userA, userB);
       const { messages, hasMore } = await getRoomMessages(roomId, {
-        limit: limit || OLDER_MSG_LIMIT,
+        limit: Math.min(Math.max(parseInt(limit, 10) || 15, 5), 30),
         beforeId: beforeId || ''
       });
       if (typeof cb === 'function') cb({ ok: true, roomId, messages, hasMore });
