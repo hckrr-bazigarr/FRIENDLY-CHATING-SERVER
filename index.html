@@ -1725,7 +1725,24 @@
         .attach-icon-camera { background: linear-gradient(135deg, #ff4081, #d81b60); }
         .attach-icon-gallery { background: linear-gradient(135deg, #8e24aa, #5e35b1); }
 
-    </style>
+    
+/* BaziGarr smooth scroll-up patch */
+#chatBox, .chat-box, .messages, #messages {
+  overflow-anchor: none !important;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+}
+#chatBox > *, .chat-box > *, .messages > *, #messages > * {
+  contain: layout style;
+}
+.load-older-indicator {
+  position: sticky;
+  top: 6px;
+  z-index: 5;
+  pointer-events: none;
+}
+
+</style>
 <script id="bazi-gate-pre-boot">
 (function () {
   try {
@@ -2972,8 +2989,10 @@
                     const insertAfterNode = loadOlderIndicator ? loadOlderIndicator.nextSibling : chatBox.firstChild;
                     chatBox.insertBefore(topFrag, insertAfterNode);
 
-                    const newScrollHeight = chatBox.scrollHeight;
-                    chatBox.scrollTop = prevScrollTop + (newScrollHeight - prevScrollHeight);
+                    requestAnimationFrame(() => {
+  const newScrollHeight = chatBox.scrollHeight;
+  chatBox.scrollTop = prevScrollTop + (newScrollHeight - prevScrollHeight);
+});
                 }
                 hasMoreOlderMessages = Boolean(resp.hasMore);
             } else {
@@ -2994,7 +3013,7 @@
     }
 
     chatBox.addEventListener('scroll', () => {
-        if (chatBox.scrollTop <= 60 && hasMoreOlderMessages && !isLoadingOlderMessages) {
+        if (chatBox.scrollTop <= 140 && hasMoreOlderMessages && !isLoadingOlderMessages) {
             loadOlderMessagesIfNeeded();
         }
     }, { passive: true });
