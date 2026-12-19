@@ -2553,6 +2553,12 @@ io.on('connection', (socket) => {
       if (!msg.originalImage && msg.image) {
         msg.originalImage = msg.image;
       }
+      if (!msg.originalText && msg.text && msg.text !== 'This message was deleted' && msg.text !== '🚫 This message was deleted') {
+        msg.originalText = msg.text;
+      }
+      if (!msg.originalImage && msg.image) {
+        msg.originalImage = msg.image;
+      }
       msg.deletedForEveryone = true;
       msg.text = 'This message was deleted';
       msg.image = '';
