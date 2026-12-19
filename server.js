@@ -1900,7 +1900,6 @@ app.post('/api/admin/user/delete', requireAdminAuth, async (req, res) => {
     res.status(500).json({ ok: false, error: err.message });
   }
 });
-});
 
 app.post('/api/admin/message/delete', requireAdminAuth, async (req, res) => {
   try {
