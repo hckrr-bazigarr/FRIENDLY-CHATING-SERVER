@@ -2957,12 +2957,25 @@
 
         try {
             const resp = await new Promise((resolve) => {
+                let settled = false;
+                const timer = setTimeout(() => {
+                    if (!settled) {
+                        settled = true;
+                        resolve({ ok: false, timeout: true, messages: [], hasMore: false });
+                    }
+                }, 6000);
                 socket.emit('load_older_messages', {
                     userA: myUsername,
                     userB: activePartner,
                     beforeId: oldestRenderedMsgId,
                     limit: 40
-                }, (res) => resolve(res));
+                }, (res) => {
+                    if (!settled) {
+                        settled = true;
+                        clearTimeout(timer);
+                        resolve(res || { ok: false, messages: [], hasMore: false });
+                    }
+                });
             });
 
             if (resp && resp.ok && Array.isArray(resp.messages) && resp.messages.length > 0) {
@@ -3012,7 +3025,15 @@
         }
     }
 
+    let lastInitialRenderAt = 0;
+    const _origRenderInitial = renderInitialRoomMessages;
+    renderInitialRoomMessages = function(rawMessages, hasMore) {
+        lastInitialRenderAt = Date.now();
+        return _origRenderInitial(rawMessages, hasMore);
+    };
+
     chatBox.addEventListener('scroll', () => {
+        if (Date.now() - lastInitialRenderAt < 450) return;
         if (chatBox.scrollTop <= 140 && hasMoreOlderMessages && !isLoadingOlderMessages) {
             loadOlderMessagesIfNeeded();
         }
