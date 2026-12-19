@@ -2742,11 +2742,24 @@
         } catch (_) { return []; }
     };
     window.__applyDeletedBubbleUI = function(msgId) {
-        const el = msgId ? document.getElementById(msgId) : null;
-        if (!el) return;
-        el.dataset.deleted = '1';
-        const body = el.querySelector('.msg-text, .message-text, .msg-content, .media-wrap, .msg-media') || el;
-        body.innerHTML = '<span class="deleted-msg-label">This msg was deleted 🚫</span>';
+        if (!msgId) return;
+        const candidates = [
+            document.getElementById(msgId),
+            document.getElementById('msg-' + msgId),
+            document.querySelector(`[data-msg-id="${CSS.escape(String(msgId))}"]`),
+            document.querySelector(`[data-id="${CSS.escape(String(msgId))}"]`)
+        ].filter(Boolean);
+        const seen = new Set();
+        for (const el of candidates) {
+            if (seen.has(el)) continue;
+            seen.add(el);
+            el.dataset.deleted = '1';
+            el.querySelectorAll('img, video, audio, source, picture, canvas, .media-wrap, .msg-media, .image-wrap').forEach(n => n.remove());
+            const box = el.querySelector('.msg-bubble, .message-bubble, .msg-body, .msg-content, .message-content') || el;
+            const timeEl = box.querySelector('.msg-time, .time, .meta, .timestamp');
+            box.innerHTML = '<div class="msg-content deleted-msg-label" style="font-style:italic;opacity:0.85;">This msg was deleted 🚫</div>';
+            if (timeEl) box.appendChild(timeEl);
+        }
     };
     socket.on('message_deleted', (payload = {}) => {
         if (payload.messageId) window.__applyDeletedBubbleUI(payload.messageId);
@@ -4227,12 +4240,34 @@
         event.target.value = '';
     }
 
-    function scrollToBottom() {
+    let __userScrollingHistory = false;
+    let __historyGuardTimer = null;
+    if (typeof chatBox !== 'undefined' && chatBox) {
+        chatBox.addEventListener('scroll', () => {
+            if (chatBox.scrollTop < chatBox.scrollHeight - chatBox.clientHeight - 260) {
+                __userScrollingHistory = true;
+                clearTimeout(__historyGuardTimer);
+                __historyGuardTimer = setTimeout(() => {
+                    if (chatBox.scrollTop >= chatBox.scrollHeight - chatBox.clientHeight - 120) {
+                        __userScrollingHistory = false;
+                    }
+                }, 1200);
+            } else {
+                __userScrollingHistory = false;
+            }
+        }, { passive: true });
+    }
+    window.__resetHistoryScrollGuard = function() { __userScrollingHistory = false; };
+
+    function scrollToBottom(force = false) {
+        if (!force && (__userScrollingHistory || (typeof isLoadingOlderMessages !== 'undefined' && isLoadingOlderMessages))) {
+            return;
+        }
         chatBox.scrollTop = chatBox.scrollHeight;
         requestAnimationFrame(() => {
           chatBox.scrollTop = chatBox.scrollHeight;
           chatBox.querySelectorAll('img').forEach(img => {
-            if (!img.complete) img.addEventListener('load', () => { chatBox.scrollTop = chatBox.scrollHeight; }, { once: true });
+            if (!img.complete) img.addEventListener('load', () => { if (!__userScrollingHistory) chatBox.scrollTop = chatBox.scrollHeight; }, { once: true });
           });
         });
     }
@@ -7359,7 +7394,7 @@ body.bazi-chat-open #installBanner {
     box.scrollTop = box.scrollHeight;
     requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
     box.querySelectorAll('img').forEach(img => {
-      if (!img.complete) img.addEventListener('load', () => { box.scrollTop = box.scrollHeight; }, { once: true });
+      if (!img.complete) img.addEventListener('load', () => { if (!__userScrollingHistory) box.scrollTop = box.scrollHeight; }, { once: true });
     });
   }
   const origOpen = window.openPrivateChat;
