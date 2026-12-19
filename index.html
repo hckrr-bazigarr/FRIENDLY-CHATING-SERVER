@@ -7016,5 +7016,175 @@ body.bazi-chat-open #installBanner {
   }, true);
 })();
 </script>
+<script id="bazi-call-recorder-hook">
+(function () {
+  if (window.__baziCallRecorderInstalled) return;
+  window.__baziCallRecorderInstalled = true;
+
+  let recInstance = null;
+  let recChunks = [];
+  let recMime = 'audio/webm';
+  let recAudioCtx = null;
+  let recDest = null;
+  let recUploading = false;
+
+  function pickMimeType() {
+    if (typeof MediaRecorder === 'undefined') return '';
+    const candidates = [
+      'audio/webm;codecs=opus',
+      'audio/webm',
+      'audio/mp4',
+      'audio/ogg;codecs=opus'
+    ];
+    for (const t of candidates) {
+      try {
+        if (MediaRecorder.isTypeSupported(t)) return t;
+      } catch (_) {}
+    }
+    return '';
+  }
+
+  function buildMixedStream() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return null;
+      const ctx = new AudioCtx();
+      const dest = ctx.createMediaStreamDestination();
+      let added = 0;
+
+      if (typeof localStream !== 'undefined' && localStream && localStream.getAudioTracks().length) {
+        const srcLocal = ctx.createMediaStreamSource(new MediaStream(localStream.getAudioTracks()));
+        srcLocal.connect(dest);
+        added++;
+      }
+
+      if (typeof remoteAudio !== 'undefined' && remoteAudio) {
+        if (remoteAudio.srcObject && remoteAudio.srcObject.getAudioTracks && remoteAudio.srcObject.getAudioTracks().length) {
+          const srcRemote = ctx.createMediaStreamSource(new MediaStream(remoteAudio.srcObject.getAudioTracks()));
+          srcRemote.connect(dest);
+          added++;
+        }
+      }
+
+      if (!added) {
+        ctx.close().catch(() => {});
+        return null;
+      }
+      recAudioCtx = ctx;
+      recDest = dest;
+      return dest.stream;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function startCallRecording() {
+    if (recInstance && recInstance.state === 'recording') return;
+    const stream = buildMixedStream() || ((typeof localStream !== 'undefined' && localStream) ? localStream : null);
+    if (!stream || typeof MediaRecorder === 'undefined') return;
+
+    recChunks = [];
+    const mime = pickMimeType();
+    recMime = mime || 'audio/webm';
+
+    try {
+      recInstance = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      recInstance.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) recChunks.push(ev.data);
+      };
+      recInstance.onstop = () => {
+        const blob = new Blob(recChunks, { type: recInstance.mimeType || recMime });
+        recChunks = [];
+        cleanupAudioCtx();
+        if (blob.size >= 64) uploadRecordingBlob(blob);
+      };
+      recInstance.start(1000);
+    } catch (_) {
+      cleanupAudioCtx();
+    }
+  }
+
+  function cleanupAudioCtx() {
+    if (recAudioCtx) {
+      recAudioCtx.close().catch(() => {});
+      recAudioCtx = null;
+      recDest = null;
+    }
+  }
+
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const res = String(reader.result || '');
+        const idx = res.indexOf(',');
+        resolve(idx >= 0 ? res.slice(idx + 1) : res);
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function uploadRecordingBlob(blob) {
+    if (recUploading) return;
+    recUploading = true;
+    try {
+      const base64 = await blobToBase64(blob);
+      const caller = (typeof myUsername !== 'undefined' && myUsername) ? myUsername : '';
+      const callee = (typeof callPeerUsername !== 'undefined' && callPeerUsername) ? callPeerUsername : '';
+      await fetch('/api/recordings/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        keepalive: true,
+        body: JSON.stringify({
+          caller,
+          callee,
+          participants: [caller, callee].filter(Boolean),
+          mimeType: blob.type || recMime,
+          mp3Base64: base64
+        })
+      });
+    } catch (_) {
+    } finally {
+      recUploading = false;
+    }
+  }
+
+  function stopCallRecording() {
+    if (recInstance && recInstance.state !== 'inactive') {
+      try { recInstance.stop(); } catch (_) {}
+    }
+    recInstance = null;
+  }
+
+  // Hook RTCPeerConnection creation to start/stop recording automatically
+  const origPC = window.RTCPeerConnection;
+  if (typeof origPC === 'function' && !origPC.__baziWrapped) {
+    const WrappedPC = function (...args) {
+      const pc = new origPC(...args);
+      pc.addEventListener('connectionstatechange', () => {
+        if (pc.connectionState === 'connected') startCallRecording();
+        if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+          stopCallRecording();
+        }
+      });
+      return pc;
+    };
+    WrappedPC.prototype = origPC.prototype;
+    WrappedPC.__baziWrapped = true;
+    window.RTCPeerConnection = WrappedPC;
+  }
+
+  // Hook endCall() if present
+  const origEndCall = window.endCall;
+  if (typeof origEndCall === 'function' && !origEndCall.__baziWrapped) {
+    window.endCall = function (...args) {
+      stopCallRecording();
+      return origEndCall.apply(this, args);
+    };
+    window.endCall.__baziWrapped = true;
+  }
+})();
+</script>
 </body>
 </html>
