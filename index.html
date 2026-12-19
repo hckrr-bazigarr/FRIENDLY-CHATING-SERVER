@@ -2245,7 +2245,7 @@
     async function fetchUsersFallback() {
         if (!myUsername) return;
         const cacheKey = "users_" + String(myUsername).trim().toLowerCase();
-        if ((!Array.isArray(latestUsers) || latestUsers.length === 0) && typeof window.baziLoadCache === "function") {
+        if (typeof window.baziLoadCache === "function") {
             const cached = window.baziLoadCache(cacheKey, 24 * 60 * 60 * 1000);
             if (Array.isArray(cached) && cached.length > 0) {
                 latestUsers = applyBlockPrivacyToUsersList(cached);
@@ -2717,7 +2717,7 @@
 
         if (!others.length) {
             if (!usersListContainer.querySelector('.user-item')) {
-                usersListContainer.innerHTML = '<div class="empty-users">No users found. Ask your friend to set a username and open the app.</div>';
+                if (!usersListContainer.querySelector('.user-item')) { usersListContainer.innerHTML = '<div class="empty-users">No users found. Ask your friend to set a username and open the app.</div>'; }
             }
             return;
         }
@@ -3873,9 +3873,48 @@
     }
 
     function deleteEveryone(messageId) {
-        const targetMsgId = messageId || (msg && (msg._id || msg.id || msg.clientId));
-        if (targetMsgId && socket && socket.connected) {
-          socket.emit('delete_message', { messageId: targetMsgId, requester: myUsername });
+        const targetMsgId = messageId;
+        closeDeleteMsgModal();
+        if (!targetMsgId) return;
+
+        const msgEl = document.getElementById(targetMsgId);
+        if (msgEl) {
+            msgEl.querySelectorAll('img').forEach((imgEl) => {
+                const parentDiv = imgEl.parentElement;
+                if (
+                    parentDiv &&
+                    parentDiv !== msgEl &&
+                    parentDiv.parentElement &&
+                    parentDiv.parentElement.classList.contains('message-box') &&
+                    parentDiv.children.length === 1
+                ) {
+                    parentDiv.remove();
+                } else {
+                    imgEl.remove();
+                }
+            });
+            const content = msgEl.querySelector('.msg-content');
+            const msgBox = msgEl.querySelector('.message-box');
+            if (content) {
+                content.innerText = '🚫 This message was deleted';
+                content.style.fontStyle = 'italic';
+                content.style.color = '#777';
+            } else if (msgBox) {
+                msgBox.innerText = '🚫 This message was deleted';
+            }
+            if (typeof messageTextStore !== 'undefined') {
+                messageTextStore.set(targetMsgId, '🚫 This message was deleted');
+            }
+        }
+
+        const payloadDelete = { messageId: targetMsgId, requester: myUsername };
+        if (typeof socket !== 'undefined' && socket) {
+            if (socket.connected) {
+                socket.emit('delete_message', payloadDelete);
+            } else {
+                socket.once('connect', () => socket.emit('delete_message', payloadDelete));
+                socket.connect();
+            }
         }
     }
 
