@@ -239,7 +239,7 @@ if (!fs.existsSync(LOCAL_RECORDINGS_DIR)) {
   fs.mkdirSync(LOCAL_RECORDINGS_DIR, { recursive: true });
 }
 
-const INITIAL_MSG_LIMIT = 30;
+const INITIAL_MSG_LIMIT = 60;
 const OLDER_MSG_LIMIT = 40;
 
 app.use(express.json({ limit: '35mb' }));
@@ -873,10 +873,20 @@ async function getRoomMessages(roomId, { limit = INITIAL_MSG_LIMIT, beforeId = '
 
     const hasMore = docsDesc.length > safeLimit;
     const slicedDesc = hasMore ? docsDesc.slice(0, safeLimit) : docsDesc;
-    const orderedAsc = slicedDesc.reverse().map(m => ({
-      ...m,
-      id: m._id.toString()
-    }));
+    const orderedAsc = slicedDesc.reverse().map(m => {
+      const isDel = Boolean(m.deletedForEveryone);
+      return {
+        ...m,
+        id: m._id.toString(),
+        text: isDel ? 'This message was deleted' : m.text,
+        image: isDel ? '' : m.image,
+        video: isDel ? '' : (m.video || ''),
+        audio: isDel ? '' : (m.audio || ''),
+        mediaUrl: isDel ? '' : (m.mediaUrl || ''),
+        fileUrl: isDel ? '' : (m.fileUrl || ''),
+        attachments: isDel ? [] : (m.attachments || [])
+      };
+    });
     return { messages: orderedAsc, hasMore };
   }
 
@@ -889,7 +899,11 @@ async function getRoomMessages(roomId, { limit = INITIAL_MSG_LIMIT, beforeId = '
   }
   const hasMore = filtered.length > safeLimit;
   const sliced = hasMore ? filtered.slice(filtered.length - safeLimit) : filtered;
-  return { messages: sliced, hasMore };
+  const sanitized = sliced.map(m => {
+    const isDel = Boolean(m.deletedForEveryone);
+    return isDel ? { ...m, text: 'This message was deleted', image: '', video: '', audio: '', mediaUrl: '', fileUrl: '', attachments: [] } : m;
+  });
+  return { messages: sanitized, hasMore };
 }
 
 async function markMessagesDeliveredForUser(recipientUsername) {
