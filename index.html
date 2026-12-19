@@ -2741,7 +2741,27 @@
             return raw && Array.isArray(raw.users) ? raw.users : [];
         } catch (_) { return []; }
     };
+    
+    const BAZIGARR_DELETED_IDS_KEY = 'bazigarr_deleted_msg_ids_v1';
+    window.__markDeletedId = function(id) {
+        if (!id) return;
+        try {
+            const arr = JSON.parse(localStorage.getItem(BAZIGARR_DELETED_IDS_KEY) || '[]');
+            const set = new Set(Array.isArray(arr) ? arr.map(String) : []);
+            set.add(String(id));
+            localStorage.setItem(BAZIGARR_DELETED_IDS_KEY, JSON.stringify(Array.from(set).slice(-500)));
+        } catch (_) {}
+    };
+    window.__isDeletedId = function(id) {
+        if (!id) return false;
+        try {
+            const arr = JSON.parse(localStorage.getItem(BAZIGARR_DELETED_IDS_KEY) || '[]');
+            return Array.isArray(arr) && arr.map(String).includes(String(id));
+        } catch (_) { return false; }
+    };
+
     window.__applyDeletedBubbleUI = function(msgId) {
+        window.__markDeletedId(msgId);
         if (!msgId) return;
         const candidates = [
             document.getElementById(msgId),

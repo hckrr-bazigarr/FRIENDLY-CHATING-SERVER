@@ -2574,11 +2574,15 @@ io.on('connection', (socket) => {
         msg.text = 'This message was deleted';
         msg.image = '';
         await msg.save();
-        const payload = { ...msg.toObject(), id: msg._id.toString() };
+        const msgIdStr = msg._id.toString();
+        const payload = { ...msg.toObject(), id: msgIdStr, messageId: msgIdStr, deletedForEveryone: true };
+        const delPayload = { messageId: msgIdStr, id: msgIdStr, roomId: msg.roomId, deletedForEveryone: true };
         io.to(msg.roomId).emit('message_updated', payload);
+        io.to(msg.roomId).emit('message_deleted', delPayload);
         for (const u of [msg.sender, msg.receiver]) {
           for (const sid of getSocketsForUser(u)) {
             io.to(sid).emit('message_updated', payload);
+            io.to(sid).emit('message_deleted', delPayload);
           }
         }
         return;
@@ -2603,6 +2607,7 @@ io.on('connection', (socket) => {
       msg.text = 'This message was deleted';
       msg.image = '';
       io.to(msg.roomId).emit('message_updated', msg);
+      io.to(msg.roomId).emit('message_deleted', { messageId: String(msg.id), id: String(msg.id), roomId: msg.roomId, deletedForEveryone: true });
     } catch (_) {}
   });
 
