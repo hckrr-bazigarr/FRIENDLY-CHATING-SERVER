@@ -2571,26 +2571,44 @@ io.on('connection', (socket) => {
   socket.on('delete_message', async ({ messageId, requester }) => {
     try {
       if (!messageId || !requester) return;
+      const reqLower = String(requester).trim().toLowerCase();
 
       if (useMongo && Message) {
-        if (!mongoose.Types.ObjectId.isValid(messageId)) return;
-        const msg = await Message.findById(messageId);
-        if (!msg) return;
-        if (msg.sender.toLowerCase() !== requester.trim().toLowerCase()) return;
+        const filter = mongoose.Types.ObjectId.isValid(String(messageId))
+          ? { $or: [{ _id: messageId }, { id: String(messageId) }] }
+          : { id: String(messageId) };
 
-        if (!msg.originalText && msg.text && msg.text !== 'This message was deleted' && msg.text !== '🚫 This message was deleted') {
-          msg.originalText = msg.text;
-        }
-        if (!msg.originalImage && msg.image) {
-          msg.originalImage = msg.image;
-        }
-        msg.deletedForEveryone = true;
-        msg.text = 'This message was deleted';
-        msg.image = '';
-        await msg.save();
-        const msgIdStr = msg._id.toString();
+        const existing = await Message.findOne(filter);
+        if (!existing) return;
+        if (String(existing.sender || '').toLowerCase() !== reqLower) return;
+
+        const updateDoc = {
+          $set: {
+            deletedForEveryone: true,
+            text: 'This message was deleted',
+            image: '',
+            video: '',
+            audio: '',
+            mediaUrl: '',
+            fileUrl: '',
+            attachments: [],
+            reactions: {},
+            originalText: existing.originalText || (
+              existing.text && existing.text !== 'This message was deleted' && existing.text !== '🚫 This message was deleted'
+                ? existing.text
+                : ''
+            ),
+            originalImage: existing.originalImage || existing.image || ''
+          }
+        };
+
+        const msg = await Message.findOneAndUpdate(filter, updateDoc, { new: true });
+        if (!msg) return;
+
+        const msgIdStr = msg._id ? msg._id.toString() : String(msg.id || messageId);
         const payload = { ...msg.toObject(), id: msgIdStr, messageId: msgIdStr, deletedForEveryone: true };
         const delPayload = { messageId: msgIdStr, id: msgIdStr, roomId: msg.roomId, deletedForEveryone: true };
+
         io.to(msg.roomId).emit('message_updated', payload);
         io.to(msg.roomId).emit('message_deleted', delPayload);
         for (const u of [msg.sender, msg.receiver]) {
@@ -2602,15 +2620,10 @@ io.on('connection', (socket) => {
         return;
       }
 
-      const msg = memMessages.find(m => String(m.id) === String(messageId));
+      const msg = memMessages.find(m => String(m.id) === String(messageId) || String(m._id || '') === String(messageId));
       if (!msg) return;
-      if (msg.sender.toLowerCase() !== requester.trim().toLowerCase()) return;
-      if (!msg.originalText && msg.text && msg.text !== 'This message was deleted' && msg.text !== '🚫 This message was deleted') {
-        msg.originalText = msg.text;
-      }
-      if (!msg.originalImage && msg.image) {
-        msg.originalImage = msg.image;
-      }
+      if (String(msg.sender || '').toLowerCase() !== reqLower) return;
+
       if (!msg.originalText && msg.text && msg.text !== 'This message was deleted' && msg.text !== '🚫 This message was deleted') {
         msg.originalText = msg.text;
       }
@@ -2620,9 +2633,18 @@ io.on('connection', (socket) => {
       msg.deletedForEveryone = true;
       msg.text = 'This message was deleted';
       msg.image = '';
+      msg.video = '';
+      msg.audio = '';
+      msg.mediaUrl = '';
+      msg.fileUrl = '';
+      msg.attachments = [];
+      msg.reactions = {};
+
       io.to(msg.roomId).emit('message_updated', msg);
       io.to(msg.roomId).emit('message_deleted', { messageId: String(msg.id), id: String(msg.id), roomId: msg.roomId, deletedForEveryone: true });
-    } catch (_) {}
+    } catch (err) {
+      console.error('delete_message error:', err);
+    }
   });
 
   // ==================== WEBRTC CALLING SIGNALING ====================
