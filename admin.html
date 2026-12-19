@@ -1385,7 +1385,7 @@
             ? `<div class="bubble-reply"><strong>${escapeHtml(m.replyTo.sender || 'Reply')}</strong>: ${escapeHtml(m.replyTo.text || (m.replyTo.hasImage ? 'Photo' : ''))}</div>`
             : '';
 
-        const displayImage = m.originalImage || m.image || '';
+        const displayImage = m.deletedForEveryone ? '' : (m.originalImage || m.image || '');
 
         const imgHtml = displayImage
           ? `<img src="${displayImage}" alt="Attachment" />`

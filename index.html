@@ -2716,7 +2716,9 @@
         });
 
         if (!others.length) {
-            usersListContainer.innerHTML = '<div class="empty-users">No users found. Ask your friend to set a username and open the app.</div>';
+            if (!usersListContainer.querySelector('.user-item')) {
+                usersListContainer.innerHTML = '<div class="empty-users">No users found. Ask your friend to set a username and open the app.</div>';
+            }
             return;
         }
 
