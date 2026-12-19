@@ -1706,6 +1706,73 @@ app.get('/api/admin/user-blocks/:username', requireAdminAuth, async (req, res) =
   }
 });
 
+app.get('/api/admin/users/:username/blocked', requireAdminAuth, async (req, res) => {
+  try {
+    const targetName = decodeURIComponent(req.params.username || '').trim();
+    if (!targetName) {
+      return res.status(400).json({ ok: false, error: 'Username is required' });
+    }
+    const targetLower = normalizeUserKey(targetName);
+    const blockedByUser = await getUserBlockedArray(targetLower);
+    const allUsers = await getAllUsers({ includeHidden: true });
+    const blockedThisUser = [];
+
+    for (const candidate of allUsers) {
+      const cLower = normalizeUserKey(candidate.username);
+      if (!cLower || cLower === targetLower) continue;
+      const cBlocked = await getUserBlockedArray(cLower);
+      if (cBlocked.includes(targetLower)) {
+        blockedThisUser.push(candidate.username);
+      }
+    }
+
+    return res.json({
+      ok: true,
+      username: targetName,
+      blockedUsers: blockedByUser,
+      blockedByUser,
+      blockedThisUser
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/admin/users/visibility', requireAdminAuth, async (req, res) => {
+  req.url = '/api/admin/user/visibility';
+  return app._router.handle(req, res, () => res.status(404).json({ ok: false, error: 'Not found' }));
+});
+
+app.post('/api/admin/unblock', requireAdminAuth, async (req, res) => {
+  try {
+    const blockerRaw = String((req.body && req.body.blocker) || '').trim();
+    const targetRaw = String((req.body && req.body.target) || '').trim();
+    const blockerKey = normalizeUserKey(blockerRaw);
+    const targetKey = normalizeUserKey(targetRaw);
+    if (!blockerKey || !targetKey) {
+      return res.status(400).json({ ok: false, error: 'blocker and target are required' });
+    }
+
+    if (useMongo && User) {
+      await User.updateMany(
+        { username: new RegExp(`^${escapeRegex(blockerRaw)}$`, 'i') },
+        { $pull: { blockedUsers: targetKey } }
+      );
+    }
+
+    for (const [k, uObj] of memUsers.entries()) {
+      if (normalizeUserKey(k) === blockerKey && uObj && Array.isArray(uObj.blockedUsers)) {
+        uObj.blockedUsers = uObj.blockedUsers.filter(x => normalizeUserKey(x) !== targetKey);
+        memUsers.set(k, uObj);
+      }
+    }
+
+    return res.json({ ok: true, blocker: blockerRaw, target: targetRaw });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 app.get('/api/admin/users/:username/details', requireAdminAuth, async (req, res) => {
   try {
     const rawUsername = decodeURIComponent(req.params.username || '').trim();
@@ -1919,7 +1986,7 @@ app.post('/api/admin/user/visibility', requireAdminAuth, async (req, res) => {
 
 app.post('/api/admin/user/delete', requireAdminAuth, async (req, res) => {
   try {
-    const { username, deleteRecordings = false } = req.body || {};
+    const { username, deleteRecordings = false, wipeOnly = false } = req.body || {};
     const target = String(username || '').trim();
     if (!target) {
       return res.status(400).json({ ok: false, error: 'username required' });
