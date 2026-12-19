@@ -7373,5 +7373,47 @@ body.bazi-chat-open #installBanner {
 })();
 </script>
 <!-- BAZI_DEL_SYNC_END -->
+<!-- BAZI_LIST_DEL_LOCK_START -->
+<script>
+(function(){
+  const DEL_KEY = 'bazi_deleted_ids_v1';
+  function getDeletedSet() {
+    try {
+      const arr = JSON.parse(sessionStorage.getItem(DEL_KEY) || '[]');
+      return new Set(Array.isArray(arr) ? arr.map(String) : []);
+    } catch (_) { return new Set(); }
+  }
+
+  function lockDeletedInChat() {
+    const ids = getDeletedSet();
+    if (!ids.size) return;
+    ids.forEach(id => {
+      const el = document.getElementById(id)
+        || document.querySelector(`[data-msg-id="${CSS.escape(id)}"]`)
+        || document.querySelector(`[data-client-id="${CSS.escape(id)}"]`);
+      if (!el) return;
+      el.querySelectorAll('img, .msg-image, .chat-image, video').forEach(n => n.remove());
+      const content = el.querySelector('.msg-content');
+      if (content && !/this message was deleted/i.test(content.textContent || '')) {
+        content.textContent = 'This message was deleted';
+        content.style.fontStyle = 'italic';
+        content.style.opacity = '0.85';
+      }
+    });
+  }
+
+  const obs = new MutationObserver(() => {
+    // Hide transient "No users found" flash if user items exist or soon after login
+    document.querySelectorAll('.empty-users').forEach(el => {
+      if (document.querySelector('.user-item')) {
+        el.remove();
+      }
+    });
+    lockDeletedInChat();
+  });
+  obs.observe(document.documentElement, { childList: true, subtree: true });
+})();
+</script>
+<!-- BAZI_LIST_DEL_LOCK_END -->
 </body>
 </html>

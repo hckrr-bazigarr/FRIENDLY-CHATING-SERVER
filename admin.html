@@ -1671,5 +1671,34 @@
 })();
 </script>
 
+<!-- BAZI_REC_BTN_FIX_START -->
+<script>
+(function(){
+  function injectRecBtn() {
+    if (document.getElementById('recordingsBtn')) return;
+    const buttons = Array.from(document.querySelectorAll('button, .btn, .action-btn'));
+    const hideBtn = buttons.find(el => /\bhide\b/i.test((el.textContent || '').trim()));
+    const targetBar = hideBtn ? hideBtn.parentElement : null;
+    if (!targetBar) return;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'recordingsBtn';
+    btn.className = hideBtn.className || 'action-btn';
+    btn.textContent = '🎙️ Recordings';
+    btn.onclick = function() {
+      if (typeof window.toggleRecordingsDrawer === 'function') {
+        window.toggleRecordingsDrawer();
+      }
+    };
+    hideBtn.insertAdjacentElement('afterend', btn);
+  }
+
+  injectRecBtn();
+  const obs = new MutationObserver(injectRecBtn);
+  obs.observe(document.documentElement, { childList: true, subtree: true });
+})();
+</script>
+<!-- BAZI_REC_BTN_FIX_END -->
 </body>
 </html>
