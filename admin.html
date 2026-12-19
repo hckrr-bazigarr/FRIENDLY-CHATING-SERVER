@@ -1020,7 +1020,7 @@
 
           <section class="recordings-panel" id="recordingsPanel">
             <div class="recordings-head">
-              <div class="recordings-title">🎙️ Call Recordings (.mp3 from GitHub recording/)</div>
+              <div class="recordings-title">🎙️ Call Recordings</div>
               <button type="button" class="ctrl-btn" onclick="loadCallRecordings()">↻ Sync Recordings</button>
             </div>
             <div id="recordingsList" style="font-size:12px; color:var(--text-muted);">Loading recordings...</div>
@@ -1611,5 +1611,54 @@
     document.getElementById('adminLoginScreen').style.display = 'flex';
     document.getElementById('adminDashboard').style.display = 'none';
   </script>
+
+<script>
+(function(){
+  let loadedOnce = false;
+  window.toggleRecordingsDrawer = async function() {
+    let drawer = document.getElementById('recordingsLazyDrawer');
+    if (!drawer) {
+      drawer = document.createElement('div');
+      drawer.id = 'recordingsLazyDrawer';
+      drawer.style.cssText = 'margin:10px 0;padding:12px;border-radius:12px;background:#111827;border:1px solid rgba(255,255,255,.12);';
+      drawer.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;"><strong>🎙️ Call Recordings</strong><button type="button" onclick="this.closest(\'#recordingsLazyDrawer\').style.display=\'none\'">Close</button></div><div id="recordingsLazyList">Loading recordings...</div>';
+      const bar = document.getElementById('recordingsBtn')?.parentElement;
+      if (bar) bar.insertAdjacentElement('afterend', drawer);
+      else document.body.appendChild(drawer);
+    }
+    drawer.style.display = 'block';
+    const listEl = document.getElementById('recordingsLazyList');
+    if (loadedOnce && listEl.dataset.ready === '1') return;
+    listEl.textContent = 'Loading recordings...';
+    try {
+      const r = await fetch('/api/admin/recordings', { cache: 'no-store' });
+      const data = await r.json();
+      const files = Array.isArray(data) ? data : (data.recordings || data.files || []);
+      if (!files.length) {
+        listEl.textContent = 'No .mp3 recordings found yet.';
+      } else {
+        listEl.innerHTML = files.map(f => {
+          const name = typeof f === 'string' ? f : (f.name || f.filename || 'recording.mp3');
+          const url = (typeof f === 'object' && f.streamPath) ? f.streamPath : ('/api/admin/recordings/file/' + encodeURIComponent(name));
+          return '<div style="margin:6px 0;"><div style="font-size:12px;margin-bottom:4px;">' + name + '</div><audio controls preload="none" src="' + url + '" style="width:100%;"></audio></div>';
+        }).join('');
+      }
+      loadedOnce = true;
+      listEl.dataset.ready = '1';
+    } catch (e) {
+      listEl.textContent = 'Failed to load recordings.';
+    }
+  };
+  document.addEventListener('DOMContentLoaded', () => {
+    document.querySelectorAll('*').forEach(el => {
+      if (el.children.length === 0 && /No \.mp3 recordings found yet\.|Sync Recordings/i.test(el.textContent || '')) {
+        const box = el.closest('section, .card, .recordings-panel, [id*="record" i]') || el.parentElement;
+        if (box && !box.id.includes('Lazy')) box.style.display = 'none';
+      }
+    });
+  });
+})();
+</script>
+
 </body>
 </html>

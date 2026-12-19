@@ -3873,46 +3873,32 @@
     }
 
     function deleteEveryone(messageId) {
-        const targetMsgId = messageId;
         closeDeleteMsgModal();
-        if (!targetMsgId) return;
+        const targetId = messageId;
+        if (!targetId) return;
 
-        const msgEl = document.getElementById(targetMsgId);
-        if (msgEl) {
-            msgEl.querySelectorAll('img').forEach((imgEl) => {
-                const parentDiv = imgEl.parentElement;
-                if (
-                    parentDiv &&
-                    parentDiv !== msgEl &&
-                    parentDiv.parentElement &&
-                    parentDiv.parentElement.classList.contains('message-box') &&
-                    parentDiv.children.length === 1
-                ) {
-                    parentDiv.remove();
-                } else {
-                    imgEl.remove();
-                }
-            });
-            const content = msgEl.querySelector('.msg-content');
-            const msgBox = msgEl.querySelector('.message-box');
+        const el = document.getElementById(targetId) || document.querySelector(`[data-msg-id="${CSS.escape(String(targetId))}"]`);
+        if (el) {
+            el.querySelectorAll('img, .msg-image, .chat-image').forEach(n => n.remove());
+            const box = el.querySelector('.message-box') || el;
+            const content = el.querySelector('.msg-content');
             if (content) {
-                content.innerText = '🚫 This message was deleted';
+                content.textContent = 'This message was deleted';
                 content.style.fontStyle = 'italic';
-                content.style.color = '#777';
-            } else if (msgBox) {
-                msgBox.innerText = '🚫 This message was deleted';
+                content.style.opacity = '0.85';
+            } else if (box) {
+                const timeEl = box.querySelector('.msg-time, .time, .meta');
+                box.innerHTML = '<div class="msg-content" style="font-style:italic;opacity:0.85;">This message was deleted</div>';
+                if (timeEl) box.appendChild(timeEl);
             }
-            if (typeof messageTextStore !== 'undefined') {
-                messageTextStore.set(targetMsgId, '🚫 This message was deleted');
-            }
+            if (typeof messageTextStore !== 'undefined') messageTextStore.set(targetId, 'This message was deleted');
         }
 
-        const payloadDelete = { messageId: targetMsgId, requester: myUsername };
+        const payload = { messageId: targetId, requester: myUsername };
         if (typeof socket !== 'undefined' && socket) {
-            if (socket.connected) {
-                socket.emit('delete_message', payloadDelete);
-            } else {
-                socket.once('connect', () => socket.emit('delete_message', payloadDelete));
+            if (socket.connected) socket.emit('delete_message', payload);
+            else {
+                socket.once('connect', () => socket.emit('delete_message', payload));
                 socket.connect();
             }
         }
@@ -7306,6 +7292,21 @@ body.bazi-chat-open #installBanner {
     wrapped.__snapped = true;
     window.openPrivateChat = wrapped;
   }
+})();
+</script>
+
+
+<script>
+(function(){
+  const clean = () => {
+    document.querySelectorAll('.message, .msg-row, .message-box, .bubble-row').forEach(row => {
+      const nodes = Array.from(row.querySelectorAll('*')).filter(n =>
+        n.children.length === 0 && /this message was deleted/i.test((n.textContent || '').trim())
+      );
+      if (nodes.length > 1) nodes.slice(1).forEach(n => n.remove());
+    });
+  };
+  new MutationObserver(clean).observe(document.documentElement, { childList: true, subtree: true });
 })();
 </script>
 
