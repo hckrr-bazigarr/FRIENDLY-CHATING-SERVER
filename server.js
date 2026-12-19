@@ -1765,11 +1765,16 @@ app.get('/api/admin/users/:username/details', requireAdminAuth, async (req, res)
       new Date(b.lastMessageAt || 0) - new Date(a.lastMessageAt || 0)
     );
 
+    const sentCount = messages.filter(m => normalizeUserKey(m.sender) === targetLower).length;
+    const receivedCount = messages.filter(m => normalizeUserKey(m.receiver) === targetLower).length;
+
     return res.json({
       ok: true,
       profile,
       stats: {
         totalMessages: messages.length,
+        sentCount,
+        receivedCount,
         partnersCount: partners.length
       },
       partners,
