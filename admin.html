@@ -1616,6 +1616,8 @@
 
 
 <!-- BAZI_LAZY_REC_START -->
+<!-- BAZI_LAZY_REC_END -->
+
 <script>
 (function(){
   let loadedOnce = false;
@@ -1660,13 +1662,14 @@
     document.querySelectorAll('section, .card, .recordings-panel, [id*="record" i]').forEach(box => {
       const id = String(box.id || '');
       if (id.includes('Lazy') || id === 'recordingsBtn') return;
-      if (/No \.mp3 recordings found yet\.|Sync Recordings/i.test(box.textContent || '') && box.querySelector('audio, button, .sync-btn, [id*="sync" i]')) {
+      const txt = box.textContent || '';
+      if ((txt.indexOf('No .mp3 recordings found yet') !== -1 || txt.indexOf('Sync Recordings') !== -1) && box.querySelector('audio, button, .sync-btn, [id*="sync" i]')) {
         box.style.display = 'none';
       }
     });
   });
 })();
 </script>
-<!-- BAZI_LAZY_REC_END -->
+
 </body>
 </html>
