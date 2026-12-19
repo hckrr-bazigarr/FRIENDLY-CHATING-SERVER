@@ -2714,12 +2714,42 @@
     });
 
     socket.on('users_list', (users) => {
+        if (window.__saveUsersCache && Array.isArray(users) && users.length) {
+            window.__saveUsersCache(users);
+        }
         if (myUsername && Array.isArray(users) && typeof window.baziSaveCache === "function") {
             window.baziSaveCache("users_" + String(myUsername).trim().toLowerCase(), users);
         }
         latestUsers = applyBlockPrivacyToUsersList(users);
         renderUsersList();
         updateActivePartnerHeader();
+    });
+
+    
+    // SWR cache for instant userlist paint (prevents "No users found" flash)
+    const BAZIGARR_USERS_CACHE_KEY = 'bazigarr_users_cache_v1';
+    window.__saveUsersCache = function(users) {
+        try {
+            if (Array.isArray(users) && users.length > 0) {
+                localStorage.setItem(BAZIGARR_USERS_CACHE_KEY, JSON.stringify({ ts: Date.now(), users }));
+            }
+        } catch (_) {}
+    };
+    window.__loadUsersCache = function() {
+        try {
+            const raw = JSON.parse(localStorage.getItem(BAZIGARR_USERS_CACHE_KEY) || 'null');
+            return raw && Array.isArray(raw.users) ? raw.users : [];
+        } catch (_) { return []; }
+    };
+    window.__applyDeletedBubbleUI = function(msgId) {
+        const el = msgId ? document.getElementById(msgId) : null;
+        if (!el) return;
+        el.dataset.deleted = '1';
+        const body = el.querySelector('.msg-text, .message-text, .msg-content, .media-wrap, .msg-media') || el;
+        body.innerHTML = '<span class="deleted-msg-label">This msg was deleted 🚫</span>';
+    };
+    socket.on('message_deleted', (payload = {}) => {
+        if (payload.messageId) window.__applyDeletedBubbleUI(payload.messageId);
     });
 
     function renderUsersList() {
@@ -2735,7 +2765,12 @@
 
         if (!others.length) {
             if (!usersListContainer.querySelector('.user-item')) {
-                if (!usersListContainer.querySelector('.user-item')) { usersListContainer.innerHTML = '<div class="empty-users">No users found. Ask your friend to set a username and open the app.</div>'; }
+                const cachedUsers = window.__loadUsersCache ? window.__loadUsersCache() : [];
+                if (cachedUsers.length > 0 && typeof renderUsers === 'function') {
+                    renderUsers(cachedUsers);
+                } else if (!usersListContainer.querySelector('.user-item')) {
+                    usersListContainer.innerHTML = '<div class="empty-users">No users found. Ask your friend to set a username and open the app.</div>';
+                }
             }
             return;
         }
