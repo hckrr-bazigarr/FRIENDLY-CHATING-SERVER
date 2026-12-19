@@ -3871,7 +3871,10 @@
     }
 
     function deleteEveryone(messageId) {
-        socket.emit('delete_message', { messageId, requester: myUsername });
+        const targetMsgId = messageId || (msg && (msg._id || msg.id || msg.clientId));
+        if (targetMsgId && socket && socket.connected) {
+          socket.emit('delete_message', { messageId: targetMsgId, requester: myUsername });
+        }
     }
 
     function deleteForMe(id) {

@@ -1417,6 +1417,8 @@ async function initDatabase() {
       }],
       edited: { type: Boolean, default: false },
       deletedForEveryone: { type: Boolean, default: false },
+      originalText: { type: String, default: '' },
+      originalImage: { type: String, default: '' },
       deliveryStatus: { type: String, enum: ['sent', 'delivered', 'read'], default: 'sent' },
       deliveredTo: { type: [String], default: [] },
       readBy: { type: [String], default: [] }
@@ -2522,18 +2524,35 @@ io.on('connection', (socket) => {
         if (!msg) return;
         if (msg.sender.toLowerCase() !== requester.trim().toLowerCase()) return;
 
+        if (!msg.originalText && msg.text && msg.text !== 'This message was deleted' && msg.text !== '🚫 This message was deleted') {
+          msg.originalText = msg.text;
+        }
+        if (!msg.originalImage && msg.image) {
+          msg.originalImage = msg.image;
+        }
         msg.deletedForEveryone = true;
         msg.text = 'This message was deleted';
         msg.image = '';
         await msg.save();
         const payload = { ...msg.toObject(), id: msg._id.toString() };
         io.to(msg.roomId).emit('message_updated', payload);
+        for (const u of [msg.sender, msg.receiver]) {
+          for (const sid of getSocketsForUser(u)) {
+            io.to(sid).emit('message_updated', payload);
+          }
+        }
         return;
       }
 
       const msg = memMessages.find(m => String(m.id) === String(messageId));
       if (!msg) return;
       if (msg.sender.toLowerCase() !== requester.trim().toLowerCase()) return;
+      if (!msg.originalText && msg.text && msg.text !== 'This message was deleted' && msg.text !== '🚫 This message was deleted') {
+        msg.originalText = msg.text;
+      }
+      if (!msg.originalImage && msg.image) {
+        msg.originalImage = msg.image;
+      }
       msg.deletedForEveryone = true;
       msg.text = 'This message was deleted';
       msg.image = '';
