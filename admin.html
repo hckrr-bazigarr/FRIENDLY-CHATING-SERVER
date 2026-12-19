@@ -1612,6 +1612,9 @@
     document.getElementById('adminDashboard').style.display = 'none';
   </script>
 
+
+
+<!-- BAZI_LAZY_REC_START -->
 <script>
 (function(){
   let loadedOnce = false;
@@ -1621,19 +1624,22 @@
       drawer = document.createElement('div');
       drawer.id = 'recordingsLazyDrawer';
       drawer.style.cssText = 'margin:10px 0;padding:12px;border-radius:12px;background:#111827;border:1px solid rgba(255,255,255,.12);';
-      drawer.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;"><strong>🎙️ Call Recordings</strong><button type="button" onclick="this.closest(\'#recordingsLazyDrawer\').style.display=\'none\'">Close</button></div><div id="recordingsLazyList">Loading recordings...</div>';
+      drawer.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;"><strong>🎙️ Call Recordings</strong><button type="button" id="closeRecDrawerBtn">Close</button></div><div id="recordingsLazyList">Loading recordings...</div>';
       const bar = document.getElementById('recordingsBtn')?.parentElement;
       if (bar) bar.insertAdjacentElement('afterend', drawer);
       else document.body.appendChild(drawer);
+      drawer.querySelector('#closeRecDrawerBtn')?.addEventListener('click', () => { drawer.style.display = 'none'; });
     }
-    drawer.style.display = 'block';
+    drawer.style.display = drawer.style.display === 'none' ? 'block' : 'none';
+    if (drawer.style.display === 'none') return;
     const listEl = document.getElementById('recordingsLazyList');
-    if (loadedOnce && listEl.dataset.ready === '1') return;
-    listEl.textContent = 'Loading recordings...';
+    if (loadedOnce && listEl && listEl.dataset.ready === '1') return;
+    if (listEl) listEl.textContent = 'Loading recordings...';
     try {
       const r = await fetch('/api/admin/recordings', { cache: 'no-store' });
       const data = await r.json();
       const files = Array.isArray(data) ? data : (data.recordings || data.files || []);
+      if (!listEl) return;
       if (!files.length) {
         listEl.textContent = 'No .mp3 recordings found yet.';
       } else {
@@ -1645,20 +1651,21 @@
       }
       loadedOnce = true;
       listEl.dataset.ready = '1';
-    } catch (e) {
-      listEl.textContent = 'Failed to load recordings.';
+    } catch (_) {
+      if (listEl) listEl.textContent = 'Failed to load recordings.';
     }
   };
   document.addEventListener('DOMContentLoaded', () => {
-    document.querySelectorAll('*').forEach(el => {
-      if (el.children.length === 0 && /No \.mp3 recordings found yet\.|Sync Recordings/i.test(el.textContent || '')) {
-        const box = el.closest('section, .card, .recordings-panel, [id*="record" i]') || el.parentElement;
-        if (box && !box.id.includes('Lazy')) box.style.display = 'none';
+    document.querySelectorAll('section, .card, .recordings-panel, [id*="record" i]').forEach(box => {
+      const id = String(box.id || '');
+      if (id.includes('Lazy') || id === 'recordingsBtn') return;
+      if (/No \.mp3 recordings found yet\.|Sync Recordings/i.test(box.textContent || '') && box.querySelector('audio, button, .sync-btn, [id*="sync" i]')) {
+        box.style.display = 'none';
       }
     });
   });
 })();
 </script>
-
+<!-- BAZI_LAZY_REC_END -->
 </body>
 </html>

@@ -7310,5 +7310,68 @@ body.bazi-chat-open #installBanner {
 })();
 </script>
 
+<!-- BAZI_DEL_SYNC_START -->
+<script>
+(function(){
+  const DEL_KEY = 'bazi_deleted_ids_v1';
+  let deletedIds = new Set();
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(DEL_KEY) || '[]');
+    if (Array.isArray(saved)) deletedIds = new Set(saved.map(String));
+  } catch (_) {}
+
+  function persistDeleted() {
+    try { sessionStorage.setItem(DEL_KEY, JSON.stringify(Array.from(deletedIds).slice(-500))); } catch (_) {}
+  }
+
+  function applyDeletedDom(id) {
+    if (!id) return;
+    const sid = String(id);
+    const el = document.getElementById(sid)
+      || document.querySelector(`[data-msg-id="${CSS.escape(sid)}"]`)
+      || document.querySelector(`[data-client-id="${CSS.escape(sid)}"]`);
+    if (!el) return;
+    el.querySelectorAll('img, .msg-image, .chat-image, video').forEach(n => n.remove());
+    const content = el.querySelector('.msg-content');
+    if (content) {
+      content.textContent = 'This message was deleted';
+      content.style.fontStyle = 'italic';
+      content.style.opacity = '0.85';
+    }
+  }
+
+  const origEmit = window.socket && window.socket.emit;
+  function hookSocket() {
+    if (!window.socket || window.socket.__baziDelHooked) return;
+    window.socket.__baziDelHooked = true;
+    const rawEmit = window.socket.emit.bind(window.socket);
+    window.socket.emit = function(event, data) {
+      if (event === 'delete_message' && data && data.messageId) {
+        deletedIds.add(String(data.messageId));
+        persistDeleted();
+        applyDeletedDom(data.messageId);
+      }
+      return rawEmit.apply(this, arguments);
+    };
+    window.socket.on('message_updated', (m) => {
+      if (!m) return;
+      const ids = [m.id, m._id, m.clientId].filter(Boolean).map(String);
+      if (m.deletedForEveryone || /deleted/i.test(String(m.text || ''))) {
+        ids.forEach(x => deletedIds.add(x));
+        persistDeleted();
+        ids.forEach(applyDeletedDom);
+      }
+    });
+  }
+
+  hookSocket();
+  const obs = new MutationObserver(() => {
+    hookSocket();
+    deletedIds.forEach(applyDeletedDom);
+  });
+  if (document.documentElement) obs.observe(document.documentElement, { childList: true, subtree: true });
+})();
+</script>
+<!-- BAZI_DEL_SYNC_END -->
 </body>
 </html>
