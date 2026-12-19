@@ -7415,5 +7415,158 @@ body.bazi-chat-open #installBanner {
 })();
 </script>
 <!-- BAZI_LIST_DEL_LOCK_END -->
+<!-- BAZI_MULTI_DEL_START -->
+<script>
+(function(){
+  const DEL_KEY = 'bazi_deleted_ids_v1';
+  const selectedIds = new Set();
+
+  function getDeletedSet() {
+    try {
+      const arr = JSON.parse(sessionStorage.getItem(DEL_KEY) || '[]');
+      return new Set(Array.isArray(arr) ? arr.map(String) : []);
+    } catch (_) { return new Set(); }
+  }
+  function saveDeletedSet(set) {
+    try { sessionStorage.setItem(DEL_KEY, JSON.stringify(Array.from(set).slice(-500))); } catch (_) {}
+  }
+
+  function findMsgEl(id) {
+    if (!id) return null;
+    const s = String(id);
+    return document.getElementById(s)
+      || document.querySelector(`[data-msg-id="${CSS.escape(s)}"]`)
+      || document.querySelector(`[data-client-id="${CSS.escape(s)}"]`)
+      || document.querySelector(`[data-id="${CSS.escape(s)}"]`);
+  }
+
+  function getMsgId(el) {
+    if (!el) return '';
+    return el.dataset.msgId || el.dataset.clientId || el.dataset.id || el.id || '';
+  }
+
+  function applyDeletedVisual(id) {
+    const el = findMsgEl(id);
+    if (!el) return;
+    el.classList.remove('bazi-selected');
+    el.style.outline = '';
+    el.querySelectorAll('img, video, .msg-image, .chat-image').forEach(n => n.remove());
+    const content = el.querySelector('.msg-content');
+    if (content) {
+      content.textContent = 'This message was deleted';
+      content.style.fontStyle = 'italic';
+      content.style.opacity = '0.85';
+    }
+  }
+
+  function emitDelete(id) {
+    if (!id) return;
+    const delSet = getDeletedSet();
+    delSet.add(String(id));
+    saveDeletedSet(delSet);
+    applyDeletedVisual(id);
+
+    const payload = { messageId: String(id), requester: window.myUsername || localStorage.getItem('username') || '' };
+    const sock = window.socket;
+    if (sock) {
+      if (sock.connected) sock.emit('delete_message', payload);
+      else {
+        sock.once('connect', () => sock.emit('delete_message', payload));
+        sock.connect();
+      }
+    }
+  }
+
+  function ensureBar() {
+    let bar = document.getElementById('baziMultiBar');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'baziMultiBar';
+      bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99999;display:none;align-items:center;justify-content:space-between;padding:10px 14px;background:#111827;color:#fff;border-bottom:1px solid rgba(255,255,255,.15);font-family:sans-serif;';
+      bar.innerHTML = '<div style="display:flex;align-items:center;gap:12px;"><button type="button" id="baziClearSel" style="background:none;border:none;color:#fff;font-size:18px;cursor:pointer;">✕</button><span id="baziSelCount" style="font-weight:600;">0</span></div><div style="display:flex;gap:10px;"><button type="button" id="baziDelMe" style="padding:6px 10px;border-radius:8px;border:1px solid #475569;background:#1e293b;color:#fff;cursor:pointer;">For me</button><button type="button" id="baziDelAll" style="padding:6px 12px;border-radius:8px;border:none;background:#e11d48;color:#fff;font-weight:600;cursor:pointer;">Delete for everyone</button></div>';
+      document.body.appendChild(bar);
+
+      bar.querySelector('#baziClearSel').onclick = () => {
+        selectedIds.forEach(id => {
+          const el = findMsgEl(id);
+          if (el) { el.classList.remove('bazi-selected'); el.style.outline = ''; }
+        });
+        selectedIds.clear();
+        updateBar();
+      };
+      bar.querySelector('#baziDelMe').onclick = () => {
+        Array.from(selectedIds).forEach(id => {
+          const el = findMsgEl(id);
+          if (el) el.remove();
+        });
+        selectedIds.clear();
+        updateBar();
+      };
+      bar.querySelector('#baziDelAll').onclick = () => {
+        const ids = Array.from(selectedIds);
+        selectedIds.clear();
+        updateBar();
+        ids.forEach(emitDelete);
+      };
+    }
+    return bar;
+  }
+
+  function updateBar() {
+    const bar = ensureBar();
+    if (selectedIds.size > 0) {
+      bar.style.display = 'flex';
+      bar.querySelector('#baziSelCount').textContent = String(selectedIds.size);
+    } else {
+      bar.style.display = 'none';
+    }
+  }
+
+  function toggleSelect(el) {
+    const id = getMsgId(el);
+    if (!id) return;
+    if (selectedIds.has(id)) {
+      selectedIds.delete(id);
+      el.classList.remove('bazi-selected');
+      el.style.outline = '';
+    } else {
+      selectedIds.add(id);
+      el.classList.add('bazi-selected');
+      el.style.outline = '2px solid #e11d48';
+    }
+    updateBar();
+  }
+
+  document.addEventListener('click', (e) => {
+    if (selectedIds.size === 0) return;
+    const row = e.target.closest('.message, .msg-row, .message-box, .bubble-row');
+    if (!row || e.target.closest('#baziMultiBar')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    toggleSelect(row);
+  }, true);
+
+  document.addEventListener('contextmenu', (e) => {
+    const row = e.target.closest('.message, .msg-row, .message-box, .bubble-row');
+    if (!row) return;
+    const id = getMsgId(row);
+    if (!id) return;
+    selectedIds.add(id);
+    row.classList.add('bazi-selected');
+    row.style.outline = '2px solid #e11d48';
+    updateBar();
+  }, true);
+
+  // Lock deleted IDs & hide transient empty-users flash
+  const obs = new MutationObserver(() => {
+    if (document.querySelector('.user-item')) {
+      document.querySelectorAll('.empty-users').forEach(el => el.remove());
+    }
+    getDeletedSet().forEach(applyDeletedVisual);
+  });
+  obs.observe(document.documentElement, { childList: true, subtree: true });
+})();
+</script>
+<!-- BAZI_MULTI_DEL_END -->
 </body>
 </html>
