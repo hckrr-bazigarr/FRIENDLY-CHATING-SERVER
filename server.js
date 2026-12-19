@@ -1806,50 +1806,100 @@ app.post('/api/admin/user/visibility', requireAdminAuth, async (req, res) => {
 
 app.post('/api/admin/user/delete', requireAdminAuth, async (req, res) => {
   try {
-    const { username } = req.body || {};
-    const target = (username || '').trim();
+    const { username, deleteRecordings = false } = req.body || {};
+    const target = String(username || '').trim();
     if (!target) {
       return res.status(400).json({ ok: false, error: 'username required' });
     }
     const lower = target.toLowerCase();
+    const targetRegex = new RegExp(`^${escapeRegex(target)}$`, 'i');
 
     await markUserPermanentlyDeleted(target);
 
     const targetSockets = getSocketsForUser(target);
     for (const sid of targetSockets) {
-      io.to(sid).emit('force_logout', {
-        reason: 'Account removed by admin'
-      });
+      io.to(sid).emit('force_logout', { reason: 'Account removed by admin' });
       removeUserSocket(sid);
     }
 
+    let deletedUsers = 0;
+    let deletedMessages = 0;
+    let cleanedBlocksInMongo = 0;
+
     if (useMongo && User && Message) {
-      await User.deleteMany({ username: new RegExp(`^${escapeRegex(target)}$`, 'i') });
-      await Message.deleteMany({
-        $or: [
-          { sender: new RegExp(`^${escapeRegex(target)}$`, 'i') },
-          { receiver: new RegExp(`^${escapeRegex(target)}$`, 'i') }
-        ]
+      const uRes = await User.deleteMany({ username: targetRegex });
+      deletedUsers = uRes.deletedCount || 0;
+
+      const mRes = await Message.deleteMany({
+        $or: [{ sender: targetRegex }, { receiver: targetRegex }]
       });
+      deletedMessages = mRes.deletedCount || 0;
+
+      const bRes = await User.updateMany(
+        { blockedUsers: lower },
+        { $pull: { blockedUsers: lower } }
+      );
+      cleanedBlocksInMongo = bRes.modifiedCount || 0;
     }
 
-    for (const k of Array.from(memUsers.keys())) {
+    for (const [k, uObj] of Array.from(memUsers.entries())) {
       if (k.toLowerCase() === lower) {
         memUsers.delete(k);
+        deletedUsers += 1;
+      } else if (uObj && Array.isArray(uObj.blockedUsers)) {
+        uObj.blockedUsers = uObj.blockedUsers.filter(x => String(x).toLowerCase() !== lower);
       }
     }
+
     for (let i = memMessages.length - 1; i >= 0; i--) {
       const m = memMessages[i];
       if ((m.sender || '').toLowerCase() === lower || (m.receiver || '').toLowerCase() === lower) {
         memMessages.splice(i, 1);
+        deletedMessages += 1;
+      }
+    }
+
+    let deletedPushSubs = 0;
+    if (typeof pushSubscriptionsByUser !== 'undefined' && pushSubscriptionsByUser instanceof Map) {
+      for (const k of Array.from(pushSubscriptionsByUser.keys())) {
+        if (String(k).toLowerCase() === lower) {
+          pushSubscriptionsByUser.delete(k);
+          deletedPushSubs += 1;
+        }
+      }
+    }
+
+    let deletedLocalRecordings = 0;
+    if (deleteRecordings && typeof LOCAL_RECORDINGS_DIR === 'string') {
+      const fs = require('fs');
+      if (fs.existsSync(LOCAL_RECORDINGS_DIR)) {
+        for (const fname of fs.readdirSync(LOCAL_RECORDINGS_DIR)) {
+          if (fname.toLowerCase().includes(lower) && fname.toLowerCase().endsWith('.mp3')) {
+            try {
+              fs.unlinkSync(path.join(LOCAL_RECORDINGS_DIR, fname));
+              deletedLocalRecordings += 1;
+            } catch (_) {}
+          }
+        }
       }
     }
 
     await broadcastUsersList();
-    res.json({ ok: true, deletedUser: target });
+    res.json({
+      ok: true,
+      deletedUser: target,
+      deletedCounts: {
+        users: deletedUsers,
+        messages: deletedMessages,
+        blocksCleanedInMongo: cleanedBlocksInMongo,
+        pushSubscriptions: deletedPushSubs,
+        localRecordings: deletedLocalRecordings
+      }
+    });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }
+});
 });
 
 app.post('/api/admin/message/delete', requireAdminAuth, async (req, res) => {

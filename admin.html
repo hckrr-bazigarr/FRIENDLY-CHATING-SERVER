@@ -1535,15 +1535,24 @@
     async function deleteSelectedUser(deleteMessages) {
       if (!selectedUser) return;
       const msg = deleteMessages
-        ? `Permanently delete ${selectedUser} AND all of their messages?`
+        ? `Permanently delete ${selectedUser}, all messages, and matching local recordings?`
         : `Permanently delete ${selectedUser}'s account?`;
       if (!confirm(msg)) return;
 
-      await fetch('/api/admin/users/delete', {
+      const res = await fetch('/api/admin/user/delete', {
         method: 'POST',
         headers: authHeaders(),
-        body: JSON.stringify({ username: selectedUser, deleteMessages })
+        body: JSON.stringify({
+          username: selectedUser,
+          deleteMessages,
+          deleteRecordings: Boolean(deleteMessages)
+        })
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.ok === false) {
+        alert(data.error || 'Failed to delete user');
+        return;
+      }
 
       selectedUser = null;
       selectedUserDetails = null;
