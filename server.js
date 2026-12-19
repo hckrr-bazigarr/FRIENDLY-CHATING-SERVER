@@ -1706,6 +1706,80 @@ app.get('/api/admin/user-blocks/:username', requireAdminAuth, async (req, res) =
   }
 });
 
+app.get('/api/admin/users/:username/details', requireAdminAuth, async (req, res) => {
+  try {
+    const rawUsername = decodeURIComponent(req.params.username || '').trim();
+    const targetLower = normalizeUserKey(rawUsername);
+    if (!targetLower) {
+      return res.status(400).json({ ok: false, error: 'Username is required' });
+    }
+
+    const allUsers = await getAllUsers({ includeHidden: true });
+    const foundUser = allUsers.find(u => normalizeUserKey(u.username) === targetLower);
+    const profile = foundUser
+      ? sanitizePublicUser(foundUser)
+      : { username: rawUsername, online: false, hiddenFromChatList: false };
+
+    let messages = [];
+    if (useMongo && Message) {
+      const rx = new RegExp(`^${escapeRegex(rawUsername)}$`, 'i');
+      const docs = await Message.find({
+        $or: [{ sender: rx }, { receiver: rx }]
+      })
+        .sort({ createdAt: 1, _id: 1 })
+        .lean();
+      messages = docs.map(m => ({
+        ...m,
+        id: m._id ? m._id.toString() : m.id
+      }));
+    } else {
+      messages = memMessages.filter(m =>
+        normalizeUserKey(m.sender) === targetLower ||
+        normalizeUserKey(m.receiver) === targetLower
+      );
+    }
+
+    const partnerMap = new Map();
+    for (const m of messages) {
+      const sKey = normalizeUserKey(m.sender);
+      const rKey = normalizeUserKey(m.receiver);
+      const partnerName =
+        sKey === targetLower ? (m.receiver || '') :
+        rKey === targetLower ? (m.sender || '') : '';
+      const pKey = normalizeUserKey(partnerName);
+      if (!pKey) continue;
+
+      const cur = partnerMap.get(pKey) || {
+        username: partnerName,
+        totalMessages: 0,
+        lastMessageAt: m.createdAt || null
+      };
+      cur.totalMessages += 1;
+      if (m.createdAt && (!cur.lastMessageAt || new Date(m.createdAt) > new Date(cur.lastMessageAt))) {
+        cur.lastMessageAt = m.createdAt;
+      }
+      partnerMap.set(pKey, cur);
+    }
+
+    const partners = Array.from(partnerMap.values()).sort((a, b) =>
+      new Date(b.lastMessageAt || 0) - new Date(a.lastMessageAt || 0)
+    );
+
+    return res.json({
+      ok: true,
+      profile,
+      stats: {
+        totalMessages: messages.length,
+        partnersCount: partners.length
+      },
+      partners,
+      messages
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 app.get('/api/admin/recordings', requireAdminAuth, async (req, res) => {
   try {
     let recordings = [];
