@@ -7236,5 +7236,78 @@ body.bazi-chat-open #installBanner {
   }
 })();
 </script>
+
+<script>
+(function() {
+  const input = document.querySelector('input[type="password"], input[placeholder*="key" i], #authKeyInput, #accessKeyInput');
+  const user = (window.myUsername || localStorage.getItem('username') || localStorage.getItem('myUsername') || '').trim();
+  let prefetched = false;
+  function warmUsers() {
+    if (prefetched) return;
+    prefetched = true;
+    const u = (window.myUsername || localStorage.getItem('username') || localStorage.getItem('myUsername') || 'bazigarr').trim();
+    if (typeof window.baziLoadCache === 'function') {
+      const cached = window.baziLoadCache('users_' + u.toLowerCase(), 24 * 60 * 60 * 1000);
+      if (Array.isArray(cached) && cached.length && typeof latestUsers !== 'undefined' && typeof renderUsersList === 'function') {
+        latestUsers = applyBlockPrivacyToUsersList(cached);
+        renderUsersList();
+      }
+    }
+    fetch('/api/users?user=' + encodeURIComponent(u), { cache: 'no-store' }).catch(() => {});
+  }
+  if (input) {
+    input.addEventListener('input', warmUsers, { passive: true });
+    input.addEventListener('focus', warmUsers, { passive: true });
+  }
+})();
+</script>
+
+
+<script>
+(function() {
+  const DEL_TEXT = 'This message was deleted';
+  function cleanDeletedBubbles(root = document) {
+    root.querySelectorAll('.message, .msg-row, .message-box').forEach(el => {
+      const hits = Array.from(el.querySelectorAll('*')).filter(n =>
+        n.children.length === 0 && (n.textContent || '').replace(/^🚫\s*/, '').trim() === DEL_TEXT
+      );
+      if (hits.length > 1) {
+        hits.slice(1).forEach(n => n.remove());
+      }
+    });
+  }
+  const origEmit = window.socket && window.socket.emit;
+  const obs = new MutationObserver(() => cleanDeletedBubbles());
+  if (document.body) obs.observe(document.body, { childList: true, subtree: true });
+  window.__cleanDeletedBubbles = cleanDeletedBubbles;
+})();
+</script>
+
+
+<script>
+(function() {
+  function snapChatBottom() {
+    const box = document.getElementById('chatBox') || document.querySelector('.chat-messages, .messages-container');
+    if (!box) return;
+    box.scrollTop = box.scrollHeight;
+    requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
+    box.querySelectorAll('img').forEach(img => {
+      if (!img.complete) img.addEventListener('load', () => { box.scrollTop = box.scrollHeight; }, { once: true });
+    });
+  }
+  const origOpen = window.openPrivateChat;
+  if (typeof origOpen === 'function' && !origOpen.__snapped) {
+    const wrapped = function(partner) {
+      const r = origOpen.apply(this, arguments);
+      setTimeout(snapChatBottom, 40);
+      setTimeout(snapChatBottom, 220);
+      return r;
+    };
+    wrapped.__snapped = true;
+    window.openPrivateChat = wrapped;
+  }
+})();
+</script>
+
 </body>
 </html>
