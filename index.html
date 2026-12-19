@@ -2763,22 +2763,26 @@
     window.__applyDeletedBubbleUI = function(msgId) {
         window.__markDeletedId(msgId);
         if (!msgId) return;
-        const candidates = [
-            document.getElementById(msgId),
-            document.getElementById('msg-' + msgId),
-            document.querySelector(`[data-msg-id="${CSS.escape(String(msgId))}"]`),
-            document.querySelector(`[data-id="${CSS.escape(String(msgId))}"]`)
-        ].filter(Boolean);
+        const sid = String(msgId).replace(/^msg-/, '');
+        const selectors = [
+            `#${CSS.escape(sid)}`,
+            `#msg-${CSS.escape(sid)}`,
+            `[data-msg-id="${CSS.escape(sid)}"]`,
+            `[data-id="${CSS.escape(sid)}"]`,
+            `[data-client-id="${CSS.escape(sid)}"]`
+        ];
         const seen = new Set();
-        for (const el of candidates) {
-            if (seen.has(el)) continue;
-            seen.add(el);
-            el.dataset.deleted = '1';
-            el.querySelectorAll('img, video, audio, source, picture, canvas, .media-wrap, .msg-media, .image-wrap').forEach(n => n.remove());
-            const box = el.querySelector('.msg-bubble, .message-bubble, .msg-body, .msg-content, .message-content') || el;
-            const timeEl = box.querySelector('.msg-time, .time, .meta, .timestamp');
-            box.innerHTML = '<div class="msg-content deleted-msg-label" style="font-style:italic;opacity:0.85;">This msg was deleted 🚫</div>';
-            if (timeEl) box.appendChild(timeEl);
+        for (const sel of selectors) {
+            document.querySelectorAll(sel).forEach(el => {
+                if (seen.has(el)) return;
+                seen.add(el);
+                el.dataset.deleted = '1';
+                el.querySelectorAll('img, video, audio, source, picture, canvas, .media-wrap, .msg-media, .image-wrap, .msg-image, .chat-image, .msg-video, .msg-audio, .reactions, .reaction-badges').forEach(n => n.remove());
+                const box = el.querySelector('.msg-bubble, .message-bubble, .msg-body, .message-box, .msg-content, .message-content') || el;
+                const timeEl = box.querySelector('.msg-time, .time, .meta, .timestamp');
+                box.innerHTML = '<div class="msg-content deleted-msg-label" style="font-style:italic;opacity:0.85;">This msg was deleted 🚫</div>';
+                if (timeEl) box.appendChild(timeEl);
+            });
         }
     };
     socket.on('message_deleted', (payload = {}) => {
@@ -4008,6 +4012,7 @@
                 if (timeEl) box.appendChild(timeEl);
             }
             if (typeof messageTextStore !== 'undefined') messageTextStore.set(idStr, 'This msg was deleted 🚫');
+            if (typeof window.__baziMarkDeleted === 'function') window.__baziMarkDeleted(idStr);
         }
 
         try {
@@ -7522,9 +7527,30 @@ body.bazi-chat-open #installBanner {
   }
 
   hookSocket();
+  try {
+    const savedLocal = JSON.parse(localStorage.getItem(DEL_KEY) || '[]');
+    if (Array.isArray(savedLocal)) savedLocal.forEach(x => deletedIds.add(String(x)));
+  } catch (_) {}
+  const origPersist = persistDeleted;
+  persistDeleted = function() {
+    origPersist();
+    try { localStorage.setItem(DEL_KEY, JSON.stringify(Array.from(deletedIds).slice(-500))); } catch (_) {}
+  };
+  window.__baziMarkDeleted = function(id) {
+    if (!id) return;
+    const sid = String(id).replace(/^msg-/, '');
+    deletedIds.add(sid);
+    deletedIds.add('msg-' + sid);
+    persistDeleted();
+    if (typeof window.__applyDeletedBubbleUI === 'function') window.__applyDeletedBubbleUI(sid);
+    applyDeletedDom(sid);
+  };
   const obs = new MutationObserver(() => {
     hookSocket();
-    deletedIds.forEach(applyDeletedDom);
+    deletedIds.forEach(id => {
+      if (typeof window.__applyDeletedBubbleUI === 'function') window.__applyDeletedBubbleUI(id);
+      applyDeletedDom(id);
+    });
   });
   if (document.documentElement) obs.observe(document.documentElement, { childList: true, subtree: true });
 })();
