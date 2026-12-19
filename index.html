@@ -3988,12 +3988,16 @@
         closeDeleteMsgModal();
         const targetId = messageId;
         if (!targetId) return;
+        const idStr = String(targetId);
+        const el = document.getElementById(idStr)
+            || document.querySelector(`[data-msg-id="${CSS.escape(idStr)}"]`)
+            || document.querySelector(`[data-id="${CSS.escape(idStr)}"]`);
 
-        const el = document.getElementById(targetId) || document.querySelector(`[data-msg-id="${CSS.escape(String(targetId))}"]`);
         if (el) {
-            el.querySelectorAll('img, .msg-image, .chat-image').forEach(n => n.remove());
-            const box = el.querySelector('.message-box') || el;
-            const content = el.querySelector('.msg-content');
+            el.dataset.deleted = '1';
+            el.querySelectorAll('img, video, audio, source, .msg-image, .chat-image, .msg-video, .msg-audio, .reactions, .reaction-badges').forEach(n => n.remove());
+            const box = el.querySelector('.message-box, .msg-bubble') || el;
+            const content = el.querySelector('.msg-content, .msg-text, .bubble-text');
             if (content) {
                 content.textContent = 'This msg was deleted 🚫';
                 content.style.fontStyle = 'italic';
@@ -4003,16 +4007,33 @@
                 box.innerHTML = '<div class="msg-content" style="font-style:italic;opacity:0.85;">This msg was deleted 🚫</div>';
                 if (timeEl) box.appendChild(timeEl);
             }
-            if (typeof messageTextStore !== 'undefined') messageTextStore.set(targetId, 'This msg was deleted 🚫');
+            if (typeof messageTextStore !== 'undefined') messageTextStore.set(idStr, 'This msg was deleted 🚫');
         }
 
-        const payload = { messageId: targetId, requester: myUsername };
-        if (typeof socket !== 'undefined' && socket) {
-            if (socket.connected) socket.emit('delete_message', payload);
-            else {
-                socket.once('connect', () => socket.emit('delete_message', payload));
-                socket.connect();
+        try {
+            if (typeof deletedMsgIds !== 'undefined' && deletedMsgIds && typeof deletedMsgIds.add === 'function') {
+                deletedMsgIds.add(idStr);
             }
+        } catch (_) {}
+
+        const requester = (typeof myUsername !== 'undefined' && myUsername) || window.myUsername || localStorage.getItem('username') || '';
+        const sock = (typeof socket !== 'undefined' && socket) || window.socket;
+        const candidates = new Set([idStr]);
+        if (el) {
+            if (el.id) candidates.add(String(el.id));
+            if (el.dataset && el.dataset.msgId) candidates.add(String(el.dataset.msgId));
+            if (el.dataset && el.dataset.id) candidates.add(String(el.dataset.id));
+        }
+
+        if (sock) {
+            candidates.forEach(mid => {
+                const payload = { messageId: mid, requester };
+                if (sock.connected) sock.emit('delete_message', payload);
+                else {
+                    sock.once('connect', () => sock.emit('delete_message', payload));
+                    if (typeof sock.connect === 'function') sock.connect();
+                }
+            });
         }
     }
 
@@ -7665,12 +7686,18 @@ body.bazi-chat-open #installBanner {
 
   function applyDeletedToEl(el) {
     if (!el) return;
-    el.querySelectorAll('img, video, .msg-image, .chat-image').forEach(n => n.remove());
+    el.dataset.deleted = '1';
+    el.querySelectorAll('img, video, audio, source, .msg-image, .chat-image, .msg-video, .msg-audio, .reactions, .reaction-badges').forEach(n => n.remove());
+    const box = el.querySelector('.message-box, .msg-bubble') || el;
     const content = el.querySelector('.msg-content, .msg-text, .bubble-text');
     if (content) {
       content.textContent = 'This msg was deleted 🚫';
       content.style.fontStyle = 'italic';
       content.style.opacity = '0.85';
+    } else if (box) {
+      const timeEl = box.querySelector('.msg-time, .time, .meta');
+      box.innerHTML = '<div class="msg-content" style="font-style:italic;opacity:0.85;">This msg was deleted 🚫</div>';
+      if (timeEl) box.appendChild(timeEl);
     }
   }
 
