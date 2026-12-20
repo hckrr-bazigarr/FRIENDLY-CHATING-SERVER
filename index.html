@@ -2778,7 +2778,9 @@
                 seen.add(el);
                 el.dataset.deleted = '1';
                 el.querySelectorAll('img, video, audio, source, picture, canvas, .media-wrap, .msg-media, .image-wrap, .msg-image, .chat-image, .msg-video, .msg-audio, .reactions, .reaction-badges').forEach(n => n.remove());
-                const box = el.querySelector('.msg-bubble, .message-bubble, .msg-body, .message-box, .msg-content, .message-content') || el;
+                if (el.dataset.deletedDone === '1') return;
+                el.dataset.deletedDone = '1';
+                const box = el.querySelector('.message-box, .msg-bubble, .message-bubble, .msg-body') || el;
                 const timeEl = box.querySelector('.msg-time, .time, .meta, .timestamp');
                 box.innerHTML = '<div class="msg-content deleted-msg-label" style="font-style:italic;opacity:0.85;">🚫 This msg was deleted 🚫</div>';
                 if (timeEl) box.appendChild(timeEl);
