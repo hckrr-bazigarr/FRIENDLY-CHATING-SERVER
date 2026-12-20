@@ -2780,7 +2780,7 @@
                 el.querySelectorAll('img, video, audio, source, picture, canvas, .media-wrap, .msg-media, .image-wrap, .msg-image, .chat-image, .msg-video, .msg-audio, .reactions, .reaction-badges').forEach(n => n.remove());
                 const box = el.querySelector('.msg-bubble, .message-bubble, .msg-body, .message-box, .msg-content, .message-content') || el;
                 const timeEl = box.querySelector('.msg-time, .time, .meta, .timestamp');
-                box.innerHTML = '<div class="msg-content deleted-msg-label" style="font-style:italic;opacity:0.85;">This msg was deleted 🚫</div>';
+                box.innerHTML = '<div class="msg-content deleted-msg-label" style="font-style:italic;opacity:0.85;">🚫 This msg was deleted 🚫</div>';
                 if (timeEl) box.appendChild(timeEl);
             });
         }
@@ -2900,7 +2900,7 @@
 
         const rawText = msg.text || '';
         const rawMsgId = String(msg._id || msg.id || '').replace(/^msg-/, '');
-        const isDeletedFlag = Boolean(msg.deletedForEveryone) || Boolean(msg.deleted) || (typeof window.baziIsDeletedMsgId === 'function' && window.baziIsDeletedMsgId(rawMsgId)) || rawText === '🚫 This msg was deleted 🚫' || rawText === 'This msg was deleted 🚫' || rawText === 'This message was deleted';
+        const isDeletedFlag = Boolean(msg.deletedForEveryone) || Boolean(msg.deleted) || (typeof window.baziIsDeletedMsgId === 'function' && window.baziIsDeletedMsgId(rawMsgId)) || rawText === '🚫 This msg was deleted 🚫' || rawText === 'This msg was deleted 🚫' || rawText === 'This msg was deleted';
         const meKey = String((typeof myUsername !== 'undefined' && myUsername) || '').trim().toLowerCase();
         const delForUsers = Array.isArray(msg.deletedForUsers) ? msg.deletedForUsers.map(x => String(x).toLowerCase()) : [];
         if (meKey && delForUsers.includes(meKey)) return null;
@@ -7493,7 +7493,7 @@ body.bazi-chat-open #installBanner {
   const clean = () => {
     document.querySelectorAll('.message, .msg-row, .message-box, .bubble-row').forEach(row => {
       const nodes = Array.from(row.querySelectorAll('*')).filter(n =>
-        n.children.length === 0 && /this message was deleted/i.test((n.textContent || '').trim())
+        n.children.length === 0 && /This msg was deleted/i.test((n.textContent || '').trim())
       );
       if (nodes.length > 1) nodes.slice(1).forEach(n => n.remove());
     });
@@ -7607,7 +7607,7 @@ body.bazi-chat-open #installBanner {
       if (!el) return;
       el.querySelectorAll('img, .msg-image, .chat-image, video').forEach(n => n.remove());
       const content = el.querySelector('.msg-content');
-      if (content && !/this message was deleted/i.test(content.textContent || '')) {
+      if (content && !/This msg was deleted/i.test(content.textContent || '')) {
         content.textContent = 'This msg was deleted 🚫';
         content.style.fontStyle = 'italic';
         content.style.opacity = '0.85';
