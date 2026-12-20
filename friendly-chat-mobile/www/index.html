@@ -2062,7 +2062,7 @@
         </div>
 
         <div class="chat-messages" id="chatBox" onclick="closeAllActions()">
-            <div class="load-older-indicator" id="loadOlderIndicator">Loading older messages...</div>
+            <div class="load-older-indicator" id="loadOlderIndicator">Loading...</div>
             <div class="typing-indicator" id="typingIndicator"></div>
         </div>
 
@@ -3042,7 +3042,7 @@
         isLoadingOlderMessages = true;
         if (loadOlderIndicator && chatBox && chatBox.scrollTop <= 220) {
             loadOlderIndicator.style.display = 'block';
-            loadOlderIndicator.textContent = 'Loading older messages...';
+            loadOlderIndicator.textContent = 'Loading...';
         }
         const prevScrollHeight = chatBox.scrollHeight;
         const prevScrollTop = chatBox.scrollTop;
@@ -3059,7 +3059,7 @@
                 socket.emit('load_older_messages', {
                     userA: myUsername,
                     userB: activePartner,
-                    beforeId: oldestRenderedMsgId,
+                    beforeId: String(oldestRenderedMsgId || '').replace(/^(msg[-_]|temp[-_])/i, ''),
                     limit: 15
                 }, (res) => {
                     if (!settled) {
@@ -4021,11 +4021,13 @@
         const modal = document.getElementById('deleteMsgModal');
         if (modal) {
             modal.classList.remove('open', 'active', 'show');
-            modal.style.display = 'none';
+            modal.style.setProperty('display', 'none', 'important');
             modal.style.pointerEvents = 'none';
+            modal.dataset.closing = '1';
+            setTimeout(() => { if (modal) delete modal.dataset.closing; }, 250);
         }
         document.querySelectorAll('.modal-backdrop, .delete-modal-backdrop').forEach(b => {
-            b.style.display = 'none';
+            b.style.setProperty('display', 'none', 'important');
         });
     }
 
@@ -7998,7 +8000,7 @@ body.bazi-chat-open #installBanner {
       if (!sock || !sock.connected || !me || !partner || !oldest || !window.hasMoreOlderMessages) return;
       bgRunning = true;
       try {
-        sock.emit('load_older_messages', { userA: me, userB: partner, beforeId: oldest, limit: 35 }, (res) => {
+        sock.emit('load_older_messages', { userA: me, userB: partner, beforeId: String(oldest || '').replace(/^(msg[-_]|temp[-_])/i, ''), limit: 35 }, (res) => {
           bgRunning = false;
           if (!res || !res.ok || !Array.isArray(res.messages) || !res.messages.length) return;
           const box = document.getElementById('chatBox');
@@ -8059,5 +8061,41 @@ body.bazi-chat-open #installBanner {
   }
 })();
 </script>
+
+<script id="bazi-anti-revert-guard">
+(function() {
+  const KEY = 'bazi_deleted_ids_v1';
+  const deletedSet = new Set((() => {
+    try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (_) { return []; }
+  })());
+  window.__baziDeletedIds = deletedSet;
+
+  const markDeleted = (id) => {
+    const clean = String(id || '').replace(/^msg[-_]/, '').trim();
+    if (!clean) return;
+    deletedSet.add(clean);
+    try { localStorage.setItem(KEY, JSON.stringify(Array.from(deletedSet).slice(-2000))); } catch (_) {}
+  };
+  window.__baziMarkDeleted = markDeleted;
+
+  const origClose = window.closeDeleteMsgModal;
+  window.closeDeleteMsgModal = function() {
+    if (typeof origClose === 'function') origClose.apply(this, arguments);
+    const m = document.getElementById('deleteMsgModal');
+    if (m) { m.style.setProperty('display', 'none', 'important'); m.style.pointerEvents = 'none'; }
+  };
+
+  // Prevent delete modal from freezing UI after click
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('#deleteMsgModal button, .delete-opt-btn');
+    if (!btn) return;
+    const txt = (btn.textContent || '').toLowerCase();
+    if (txt.includes('delete for everyone') || txt.includes('cancel') || txt.includes('delete for me')) {
+      setTimeout(() => window.closeDeleteMsgModal(), 0);
+    }
+  }, true);
+})();
+</script>
+
 </body>
 </html>
