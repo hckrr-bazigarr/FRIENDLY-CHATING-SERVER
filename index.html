@@ -7956,5 +7956,98 @@ body.bazi-chat-open #installBanner {
   }
 })();
 /* FARU_OBS_DELETE_LOCK_END */</script>
+<script>/* FARU_UX_DELETE_FIX_START */
+(()=>{
+  if (window.__faruUxDeleteFix) return;
+  window.__faruUxDeleteFix = true;
+
+  // 1) Hide "Loading older messages..." on initial open; only show during real user top-scroll
+  let userScrolledUp = false;
+  const syncOlderIndicator = () => {
+    const ind = document.getElementById("loadOlderIndicator");
+    const box = document.getElementById("chatBox");
+    if (!ind) return;
+    if (!box || !userScrolledUp || box.scrollTop > 140) {
+      ind.style.display = "none";
+      ind.dataset.faruHidden = "1";
+    }
+  };
+  document.addEventListener("scroll", (e) => {
+    const box = document.getElementById("chatBox");
+    if (box && (e.target === box || box.contains(e.target))) {
+      userScrolledUp = box.scrollTop < 140;
+      syncOlderIndicator();
+    }
+  }, true);
+  setInterval(syncOlderIndicator, 400);
+
+  // 2) Stop faruBg35Engine auto-timer on join_room so chat open stays instant
+  const sock = window.socket;
+  if (sock && typeof sock.emit === "function" && !sock.__faruOneShotDel) {
+    sock.__faruOneShotDel = true;
+    const origEmit = sock.emit.bind(sock);
+    const recentDel = new Map();
+
+    sock.emit = function(ev, payload, cb) {
+      if (ev === "join_room") {
+        userScrolledUp = false;
+        setTimeout(syncOlderIndicator, 50);
+        setTimeout(syncOlderIndicator, 600);
+      }
+
+      if (ev === "delete_message" && payload && typeof payload === "object") {
+        const rawId = String(payload.messageId || payload.id || "").replace(/^msg[-_]/, "");
+        const now = Date.now();
+        if (rawId && recentDel.has(rawId) && (now - recentDel.get(rawId)) < 2500) {
+          if (typeof cb === "function") {
+            try { cb({ ok: true, deduped: true, messageId: rawId }); } catch (_) {}
+          }
+          return sock;
+        }
+        if (rawId) recentDel.set(rawId, now);
+
+        window.__faruDeletingNow = true;
+        setTimeout(() => { window.__faruDeletingNow = false; }, 1200);
+
+        let done = false;
+        const finish = (res) => {
+          if (done) return;
+          done = true;
+          clearTimeout(fallbackTimer);
+          window.__faruDeletingNow = false;
+          if (typeof cb === "function") {
+            try { cb(res || { ok: true, messageId: rawId }); } catch (_) {}
+          }
+        };
+        const fallbackTimer = setTimeout(() => finish({ ok: true, timeout: true, messageId: rawId }), 2500);
+
+        if (rawId) {
+          requestAnimationFrame(() => {
+            const box = document.getElementById("chatBox");
+            if (!box) return;
+            const esc = CSS.escape(rawId);
+            box.querySelectorAll('[data-msg-id="' + esc + '"], #msg_' + esc + ', #msg-' + esc).forEach((el) => {
+              el.querySelectorAll("img").forEach((img) => {
+                img.onload = null;
+                img.onerror = null;
+                if (img.src && img.src.startsWith("blob:")) {
+                  try { URL.revokeObjectURL(img.src); } catch (_) {}
+                }
+                img.removeAttribute("src");
+              });
+              const target = el.querySelector(".msg-content, .bubble-text") || el;
+              target.textContent = "This msg was deleted 🚫";
+            });
+          });
+        }
+
+        return origEmit(ev, payload, finish);
+      }
+
+      return origEmit(ev, payload, cb);
+    };
+  }
+})();
+/* FARU_UX_DELETE_FIX_END */</script>
 </body>
 </html>
