@@ -1775,6 +1775,23 @@
   } catch (_) {}
 })();
 </script>
+
+<style id="bazi-deleted-contrast-fix">
+  .deleted-msg-label,
+  [data-deleted="1"] .msg-content,
+  [data-deleted="1"] .message-content {
+    color: #2b1420 !important;
+    background: rgba(255, 255, 255, 0.78) !important;
+    padding: 4px 8px !important;
+    border-radius: 8px !important;
+    opacity: 1 !important;
+    font-style: italic !important;
+  }
+  #deleteMsgModal[style*="display: none"] {
+    pointer-events: none !important;
+  }
+</style>
+
 </head>
 <body>
 
@@ -4002,7 +4019,14 @@
 
     function closeDeleteMsgModal() {
         const modal = document.getElementById('deleteMsgModal');
-        if (modal) modal.style.display = 'none';
+        if (modal) {
+            modal.classList.remove('open', 'active', 'show');
+            modal.style.display = 'none';
+            modal.style.pointerEvents = 'none';
+        }
+        document.querySelectorAll('.modal-backdrop, .delete-modal-backdrop').forEach(b => {
+            b.style.display = 'none';
+        });
     }
 
     function deleteEveryone(messageId) {
