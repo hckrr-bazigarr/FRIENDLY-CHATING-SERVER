@@ -3033,10 +3033,14 @@
             loadOlderIndicator.style.display = 'none';
             loadOlderIndicator.textContent = '';
         }
+        if (!Array.isArray(messages) || messages.length === 0) {
+            hasMoreOlderMessages = false;
+        }
     }
 
     async function loadOlderMessagesIfNeeded() {
-        if (!activePartner || !myUsername || isLoadingOlderMessages || !hasMoreOlderMessages || !oldestRenderedMsgId) {
+        const cleanBeforeId = String(oldestRenderedMsgId || '').replace(/^(msg[-_]|temp[-_])/i, '').trim();
+        if (!activePartner || !myUsername || isLoadingOlderMessages || !hasMoreOlderMessages || !cleanBeforeId) {
             return;
         }
         isLoadingOlderMessages = true;
@@ -8085,15 +8089,23 @@ body.bazi-chat-open #installBanner {
     if (m) { m.style.setProperty('display', 'none', 'important'); m.style.pointerEvents = 'none'; }
   };
 
-  // Prevent delete modal from freezing UI after click
+  // Lightweight non-blocking modal dismiss after delete click
   document.addEventListener('click', (e) => {
     const btn = e.target.closest('#deleteMsgModal button, .delete-opt-btn');
     if (!btn) return;
     const txt = (btn.textContent || '').toLowerCase();
     if (txt.includes('delete for everyone') || txt.includes('cancel') || txt.includes('delete for me')) {
-      setTimeout(() => window.closeDeleteMsgModal(), 0);
+      const m = document.getElementById('deleteMsgModal');
+      if (m) {
+        m.classList.remove('open', 'active', 'show');
+        m.style.setProperty('display', 'none', 'important');
+        m.style.pointerEvents = 'none';
+      }
+      requestAnimationFrame(() => {
+        if (typeof window.closeDeleteMsgModal === 'function') window.closeDeleteMsgModal();
+      });
     }
-  }, true);
+  }, false);
 })();
 </script>
 
