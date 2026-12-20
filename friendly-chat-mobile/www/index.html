@@ -2805,6 +2805,12 @@
         }
     };
     socket.on('message_deleted', (payload = {}) => {
+        // BAZI_MSG_DELETED_GUARD
+        const rawId = payload.messageId || payload.id || payload._id || '';
+        if (rawId && typeof window.__baziMarkDeleted === 'function') window.__baziMarkDeleted(rawId);
+        if (rawId && typeof deletedMsgIds !== 'undefined' && deletedMsgIds && typeof deletedMsgIds.add === 'function') {
+            deletedMsgIds.add(String(rawId).replace(/^(msg[-_]|temp[-_])/i, '').trim());
+        }
         if (payload.messageId) window.__applyDeletedBubbleUI(payload.messageId);
     });
 
@@ -3232,6 +3238,20 @@
     }
 
     socket.on('chat_history', ({ roomId, messages, hasMore }) => {
+        // BAZI_CHAT_HISTORY_GUARD
+        const delSet = new Set([
+            ...(window.__baziDeletedIds ? Array.from(window.__baziDeletedIds) : []),
+            ...((typeof deletedMsgIds !== 'undefined' && deletedMsgIds) ? Array.from(deletedMsgIds) : [])
+        ].map(x => String(x || '').replace(/^(msg[-_]|temp[-_])/i, '').trim()).filter(Boolean));
+        if (Array.isArray(messages)) {
+            messages = messages.map(m => {
+                const mid = String((m && (m.id || m._id)) || '').replace(/^(msg[-_]|temp[-_])/i, '').trim();
+                if (mid && delSet.has(mid)) {
+                    return { ...m, deletedForEveryone: true, text: 'This msg was deleted 🚫', image: '', video: '', audio: '', mediaUrl: '', fileUrl: '', attachments: [] };
+                }
+                return m;
+            });
+        }
         if (!activePartner || !myUsername) return;
         const expectedRoom = [String(myUsername).trim().toLowerCase(), String(activePartner).trim().toLowerCase()].sort().join('__');
         if (roomId && expectedRoom && String(roomId).trim().toLowerCase() !== expectedRoom) return;
