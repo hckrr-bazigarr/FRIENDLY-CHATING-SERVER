@@ -7931,5 +7931,30 @@ body.bazi-chat-open #installBanner {
 
 
 <script id="faruBg35Engine">(()=>{const TARGET_INIT=35,BATCH=35,MAX_BG_BATCHES=3;const box=()=>document.getElementById("chatBox");const getOldestId=()=>{const b=box();if(!b)return"";const el=b.querySelector("[data-msg-id],[id^='msg_']");return(el&&(el.dataset.msgId||el.id.replace(/^msg_/,"")))||"";};const syncMedia=(root)=>{(root||document).querySelectorAll("img").forEach(i=>{i.loading="lazy";i.decoding="async";});};let bgTimer=null,bgRuns=0;const stopBg=()=>{bgRuns=0;if(bgTimer){clearTimeout(bgTimer);bgTimer=null;}};const runBgPrefetch=()=>{const sock=window.socket;const partner=window.activePartner||window.__reqPartner;const me=window.myUsername;if(!sock||!partner||!me||bgRuns>=MAX_BG_BATCHES)return;const beforeId=getOldestId();if(!beforeId)return;bgRuns++;sock.emit("load_older_messages",{userA:me,userB:partner,beforeId,limit:BATCH},(res)=>{if(!res||!res.ok||!Array.isArray(res.messages)||!res.messages.length)return;const b=box();if(!b)return;const prevH=b.scrollHeight,prevT=b.scrollTop;let added=0;const frag=document.createDocumentFragment();for(const m of res.messages){const id=m&&m.id;if(!id||b.querySelector("#msg_"+CSS.escape(String(id))))continue;if(typeof window.createMessageElement==="function"){const node=window.createMessageElement(m);if(node){node.dataset.bgPrefetched="1";frag.appendChild(node);added++;}}}if(added){b.insertBefore(frag,b.firstChild);syncMedia(b);const delta=b.scrollHeight-prevH;if(b.scrollTop>120)b.scrollTop=prevT+delta;}if(res.hasMore&&bgRuns<MAX_BG_BATCHES){bgTimer=setTimeout(runBgPrefetch,900);}});};if(typeof window.socket!=="undefined"&&window.socket&&window.socket.emit&&!window.__faruJoin35){window.__faruJoin35=true;const origEmit=window.socket.emit.bind(window.socket);window.socket.emit=function(ev,payload,cb){if(ev==="join_room"&&payload&&typeof payload==="object"){stopBg();payload=Object.assign({},payload,{limit:TARGET_INIT});const r=origEmit(ev,payload,cb);bgTimer=setTimeout(runBgPrefetch,1200);return r;}if(ev==="leave_room"){stopBg();}return origEmit(ev,payload,cb);};}window.addEventListener("DOMContentLoaded",()=>syncMedia(box()));})();</script>
+<script>/* FARU_OBS_DELETE_LOCK_START */
+(()=>{
+  if (window.__faruObsDeleteLock) return;
+  window.__faruObsDeleteLock = true;
+  let busy = false, timer = null;
+  const origMO = window.MutationObserver;
+  if (origMO && !origMO.__faruWrapped) {
+    function SafeMO(cb) {
+      const guarded = (mutations, observer) => {
+        if (busy) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          busy = true;
+          try { cb(mutations, observer); } catch (_) {}
+          finally { requestAnimationFrame(() => { busy = false; }); }
+        }, 250);
+      };
+      return new origMO(guarded);
+    }
+    SafeMO.prototype = origMO.prototype;
+    SafeMO.__faruWrapped = true;
+    window.MutationObserver = SafeMO;
+  }
+})();
+/* FARU_OBS_DELETE_LOCK_END */</script>
 </body>
 </html>
