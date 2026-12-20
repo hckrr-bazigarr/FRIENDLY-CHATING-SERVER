@@ -3029,9 +3029,9 @@
         }
         lastRenderedDate = localLastDate;
         chatBox.insertBefore(frag, typingIndicator);
-        if (hasMoreOlderMessages && loadOlderIndicator) {
-            loadOlderIndicator.style.display = 'block';
-            loadOlderIndicator.textContent = 'Loading older messages...';
+        if (loadOlderIndicator) {
+            loadOlderIndicator.style.display = 'none';
+            loadOlderIndicator.textContent = '';
         }
     }
 
@@ -3040,9 +3040,9 @@
             return;
         }
         isLoadingOlderMessages = true;
-        if (loadOlderIndicator) {
-            loadOlderIndicator.style.display = 'none';
-            loadOlderIndicator.textContent = '';
+        if (loadOlderIndicator && chatBox && chatBox.scrollTop <= 220) {
+            loadOlderIndicator.style.display = 'block';
+            loadOlderIndicator.textContent = 'Loading older messages...';
         }
         const prevScrollHeight = chatBox.scrollHeight;
         const prevScrollTop = chatBox.scrollTop;
@@ -8053,7 +8053,6 @@ body.bazi-chat-open #installBanner {
       setTimeout(() => inflightDel.delete(cleanId), 2000);
       DEL_SET.add(cleanId);
       try { localStorage.setItem('bazi_deleted_ids_v1', JSON.stringify(Array.from(DEL_SET).slice(-1000))); } catch (_) {}
-      if (typeof window.__applyDeletedBubbleUI === 'function') window.__applyDeletedBubbleUI(cleanId);
       return origDelEv.call(this, cleanId);
     };
     window.deleteEveryone.__v5 = true;
