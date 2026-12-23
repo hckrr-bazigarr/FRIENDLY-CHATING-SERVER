@@ -47,8 +47,19 @@ jobs:
           npm ci || npm install
           npx cap sync android
 
+      - name: Write signing key from secret
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/friendlychat.jks"
+
       - name: Build Debug APK
         working-directory: friendly-chat-mobile/android
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/friendlychat.jks
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --build-cache
@@ -58,4 +69,5 @@ jobs:
         with:
           name: friendly-chat-debug-apk
           path: friendly-chat-mobile/android/app/build/outputs/apk/debug/app-debug.apk
+
           
