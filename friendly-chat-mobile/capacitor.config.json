@@ -8,7 +8,19 @@
   },
   "plugins": {
     "PushNotifications": {
-      "presentationOptions": ["badge", "sound", "alert"]
+      "presentationOptions": [
+        "badge",
+        "sound",
+        "alert"
+      ]
+    },
+    "GoogleAuth": {
+      "scopes": [
+        "profile",
+        "email"
+      ],
+      "serverClientId": "449536596979-10s2i69idtd4m8vimph0676kn1k9pki2.apps.googleusercontent.com",
+      "forceCodeForRefreshToken": false
     }
   }
 }
