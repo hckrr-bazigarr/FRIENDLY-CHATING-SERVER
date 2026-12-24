@@ -134,6 +134,7 @@ The server listens on `http://localhost:3000` by default. Open that address in a
 | `MONGO_URI` | No | MongoDB connection string. Enables persistent storage. |
 | `GOOGLE_CLIENT_ID` | No | Google OAuth Web client ID. A default is used if not set. |
 | `GOOGLE_TOKENINFO_URL` | No | Override for Google's token verification endpoint (used for testing). |
+| `ACCESS_KEY` | Yes | Access key required to enter the app. Stored only on the server. |
 | `ADMIN_TOKEN_SECRET` | Recommended | Secret used to sign admin session tokens. |
 | `AUTH_USERNAME` / `AUTH_PASSWORD` | Recommended | Credentials for the admin panel. |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | No | Keys for web push notifications. |
@@ -223,7 +224,6 @@ The server is deployed as a Node.js web service on Render.
 **BaziGarr**
 
 - Contact: [WhatsApp](https://wa.me/919332331910)
-- Developer account: `bazigar.in@gmail.com`
 
 ---
 

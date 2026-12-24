@@ -1,22 +1,29 @@
-# Dependencies
+# dependencies
 node_modules/
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
 
-# Environment & secret files
+# environment and secrets
 .env
-.env.local
-.env.*.local
+.env.*
+*.jks
+*.keystore
+key.b64
+*.pem
+*.key
+serviceAccount*.json
 
-# OS & editor files
+# Android build output
+friendly-chat-mobile/android/build/
+friendly-chat-mobile/android/app/build/
+friendly-chat-mobile/android/.gradle/
+friendly-chat-mobile/android/local.properties
+friendly-chat-mobile/node_modules/
+
+# editor and OS files
 .DS_Store
 Thumbs.db
-*.swp
-*.swo
 .vscode/
 .idea/
 
-# Local uploads or temporary artifacts
-uploads/
-tmp/
+# logs and temp files
+*.log
+recording/

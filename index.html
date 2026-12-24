@@ -2092,8 +2092,8 @@
             </div>
             <div class="header-right-actions" onclick="event.stopPropagation()">
                 <a id="chromeInstallApkBtn"
-                   href="https://github.com/hckrr-bazigarr/FRIENDLY-CHATING-SERVER/releases/latest/download/bazigarr-friendly-chat-v1.05.apk"
-                   download="bazigarr-friendly-chat-v1.05.apk"
+                   href="https://github.com/hckrr-bazigarr/FRIENDLY-CHATING-SERVER/releases/latest/download/bazigarr-friendly-chat-v1.04.apk"
+                   download="bazigarr-friendly-chat-v1.04.apk"
                    style="display:none; align-items:center; gap:4px; background:#ffffff; color:#d81b60; font-size:11px; font-weight:800; padding:6px 10px; border-radius:999px; text-decoration:none; box-shadow:0 2px 6px rgba(0,0,0,0.22); white-space:nowrap;">
                     → Install App
                 </a>
@@ -7457,7 +7457,6 @@ body.bazi-chat-open #installBanner {
 </style>
 <script id="bazi-final-gate-runtime">
 (function () {
-  const REQUIRED_KEY = "EVOL";
   let alarmTimer = null;
   let unlocked = false;
   let registering = false;
@@ -7517,12 +7516,13 @@ body.bazi-chat-open #installBanner {
 
     function unlock() {
       const val = (input.value || "").trim().toUpperCase();
-      if (val !== REQUIRED_KEY) {
-        input.value = "";
-        input.focus();
-        alarm();
-        return;
-      }
+      verifyAccessKey(val, function (ok) {
+        if (!ok) { input.value = ""; input.focus(); alarm(); return; }
+        unlockWith(val);
+      });
+    }
+
+    function unlockWith(val) {
       unlocked = true;
       registering = false;
       if (alarmTimer) clearTimeout(alarmTimer);
@@ -7679,7 +7679,6 @@ body.bazi-chat-open #installBanner {
 </style>
 <script id="bazi-gate-force-js">
 (function () {
-  const REQUIRED_KEY = "EVOL";
   let unlocked = false;
   let registering = false;
   let alarmTimer = null;
@@ -7738,7 +7737,11 @@ body.bazi-chat-open #installBanner {
 
     function checkKey() {
       const v = (input.value || "").trim().toUpperCase();
-      if (v === REQUIRED_KEY) {
+      verifyAccessKey(v, function (ok) { checkKeyWith(ok); });
+    }
+
+    function checkKeyWith(ok) {
+      if (ok) {
         unlocked = true;
         registering = false;
         el.classList.remove("active", "alarm-active");
@@ -7762,6 +7765,13 @@ body.bazi-chat-open #installBanner {
       if (setup) setup.style.display = "flex";
     });
     return el;
+  }
+
+  function verifyAccessKey(val, cb) {
+    fetch('/api/access/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: val }) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { cb(Boolean(j && j.ok)); })
+      .catch(function () { cb(false); });
   }
 
   function enforce() {

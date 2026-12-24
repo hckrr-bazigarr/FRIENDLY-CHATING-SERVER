@@ -16,8 +16,9 @@ const io = new Server(server, {
 const PORT = process.env.PORT || 3000;
 const MONGO_URI = process.env.MONGO_URI || process.env.MONGODB_URI || '';
 
-const DEFAULT_ADMIN_USER = process.env.AUTH_USERNAME || 'BaziGarr';
-const DEFAULT_ADMIN_PASS = process.env.AUTH_PASSWORD || 'Root@hckrr@';
+// Admin login comes ONLY from environment variables. No password is stored in the code.
+const DEFAULT_ADMIN_USER = process.env.AUTH_USERNAME || '';
+const DEFAULT_ADMIN_PASS = process.env.AUTH_PASSWORD || '';
 const ADMIN_TOKEN_SECRET = process.env.ADMIN_TOKEN_SECRET || crypto.randomBytes(24).toString('hex');
 
 // GitHub configuration for pushing .mp3 recordings into recording/ folder
@@ -2005,7 +2006,13 @@ function sendBackToApp(res, query) {
   res.setHeader('Set-Cookie', 'bz_app=; Path=/; Max-Age=0; SameSite=None; Secure');
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   const link = 'friendlychat://auth?' + query;
-  res.send('<!doctype html><meta charset="utf-8"><title>Friendly Chat</title><body style="font-family:sans-serif;background:#05090d;color:#e8f5e9;text-align:center;padding:40px"><p>Signed in. Opening Friendly Chat...</p><p><a href="' + link + '" style="color:#39ff14">Tap here if the app does not open</a></p><script>location.href=' + JSON.stringify(link) + ';</script></body>');
+  // Chrome only opens the app from a tap, so the big button is the main way back
+  res.send('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Friendly Chat</title>' +
+    '<body style="margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:sans-serif;background:#05090d;color:#e8f5e9;text-align:center;padding:24px">' +
+    '<p style="font-size:18px;margin:0 0 22px">Google sign-in done.</p>' +
+    '<a href="' + link + '" style="display:inline-block;padding:16px 28px;border-radius:999px;background:#ff2e63;color:#fff;font-weight:800;text-decoration:none;font-size:17px">Open Friendly Chat</a>' +
+    '<p style="font-size:13px;color:#9fd8b5;margin-top:22px">If Chrome asks, tap Continue.</p>' +
+    '</body>');
 }
 
 app.get('/api/auth/app-mode', (req, res) => {
@@ -2016,6 +2023,15 @@ app.get('/api/auth/app-mode', (req, res) => {
 app.post('/api/auth/logout', async (req, res) => {
   await deleteGoogleSession(req.body && req.body.sessionToken);
   res.json({ ok: true });
+});
+
+// Access key: checked on the server only. The key is set in the ACCESS_KEY environment variable and never sent to the browser.
+app.post('/api/access/verify', (req, res) => {
+  const expected = String(process.env.ACCESS_KEY || '').trim().toUpperCase();
+  if (!expected) return res.status(503).json({ ok: false, error: 'Access key is not configured on the server' });
+  const given = String((req.body && req.body.key) || '').trim().toUpperCase();
+  const a = Buffer.from(given), b = Buffer.from(expected);
+  res.json({ ok: a.length === b.length && crypto.timingSafeEqual(a, b) });
 });
 
 app.get('/api/name-check', async (req, res) => {
@@ -2143,7 +2159,7 @@ app.post('/api/admin/login', (req, res) => {
   const { username, password } = req.body || {};
   const u = (username || '').trim();
   const p = password || '';
-  if (u === DEFAULT_ADMIN_USER && p === DEFAULT_ADMIN_PASS) {
+  if (DEFAULT_ADMIN_USER && DEFAULT_ADMIN_PASS && u === DEFAULT_ADMIN_USER && p === DEFAULT_ADMIN_PASS) {
     const token = createTokenForUser(u);
     return res.json({ ok: true, token, username: u });
   }
