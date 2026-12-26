@@ -19,8 +19,9 @@ public class MainActivity extends BridgeActivity {
     private PermissionRequest pendingWebPermissionRequest;
     private String pendingOpenChatUser = null;
 
-    @Override
+        @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(GallerySaverPlugin.class);
         super.onCreate(savedInstanceState);
 
         FriendlyMessagingService.ensureNotificationChannel(this);
