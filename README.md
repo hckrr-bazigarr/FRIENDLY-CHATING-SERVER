@@ -221,9 +221,9 @@ The server is deployed as a Node.js web service on Render.
 
 ## Developer
 
-**BaziGarr**
+**Contact**
 
-- Contact: [WhatsApp](https://wa.me/919332331910)
+- *WhatsApp*: [BaziGarr](https://wa.me/919332331910)
 
 ---
 
